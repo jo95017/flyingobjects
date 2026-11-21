@@ -20,6 +20,7 @@ Open <http://127.0.0.1:8765/> in a desktop browser with WebGL 2.
 |-----|--------|
 | ↑ / ↓ | Stick forward (nose down) / back (nose up) |
 | ← / → | Roll left / right. The rudder is automatic, so banking turns the aeroplane. |
+| = / - | More / less throttle (also numpad + / −) |
 | Space | Fire the wing guns |
 | 1 | Cockpit: instrument panel and reflector gunsight |
 | 2 | Chase: above and behind |
@@ -28,6 +29,10 @@ Open <http://127.0.0.1:8765/> in a desktop browser with WebGL 2.
 | 8 | Fly-by: a fixed spectator the aeroplane passes |
 | 9 | Orbit |
 | R | Restart |
+
+The engine, guns and balloon pops have synthesised sound, which starts on the
+first key press (browsers block audio before then). Sounds fade with distance
+from the camera, and a distant pop arrives late, at the speed of sound.
 
 Flying into the ground or water crashes the aeroplane. It restarts after a
 couple of seconds. A popped balloon reappears after 25 seconds.
@@ -61,7 +66,8 @@ npm test
 - `src/main.js`: render loop, input, HUD, aeroplane set-up
 - `src/flight.js`: arcade flight model with coordinated (automatic) rudder
 - `src/views.js`: the nine camera views
-- `src/combat.js`: balloons, guns, tracers, hit tests, pop explosions, sounds
+- `src/combat.js`: balloons, guns, tracers, hit tests, pop explosions
+- `src/audio.js`: synthesised engine, gun, pop and crash sounds
 - `src/world.js`: terrain, water, trees, houses, sky, sun and fog
 - `src/dials.js`: instrument faces, shared with the asset baker
 - `tools/`: asset generators (numpy terrain, Blender models and renders)

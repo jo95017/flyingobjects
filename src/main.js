@@ -11,6 +11,7 @@ import { createFlight, step, instruments, poseQuat } from './flight.js';
 import { Views, VIEW_NAMES } from './views.js';
 import { Combat } from './combat.js';
 import { DIAL_NAMES, drawDial } from './dials.js';
+import { Audio } from './audio.js';
 
 const params = new URLSearchParams(location.search);
 const POSE = params.get('pose');
@@ -89,7 +90,8 @@ for (const name of DIAL_NAMES) {
   if (!dialCanvases[name]) throw new Error(`plane.glb is missing dial ${name}`);
 }
 
-const combat = new Combat(scene, balloonsGltf.scene, world);
+const audio = new Audio();
+const combat = new Combat(scene, balloonsGltf.scene, world, audio);
 const views = new Views(camera, world);
 
 // ---- state
@@ -117,7 +119,7 @@ window.addEventListener('keydown', (e) => {
   const digit = /^Digit([1-9])$/.exec(e.code) || /^Numpad([1-9])$/.exec(e.code);
   if (digit) views.set(Number(digit[1]));
   if (e.code === 'KeyR') reset();
-  combat.sound.ensure();
+  audio.ensure();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
@@ -140,12 +142,15 @@ function frame() {
     const input = {
       pitch: (keys.has('ArrowDown') ? 1 : 0) - (keys.has('ArrowUp') ? 1 : 0),
       roll: (keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0),
+      throttle: (keys.has('Equal') || keys.has('NumpadAdd') ? 1 : 0)
+        - (keys.has('Minus') || keys.has('NumpadSubtract') ? 1 : 0),
     };
     step(flight, input, dt, groundAt);
     combat.fire(flight, dt, keys.has('Space'));
     if (flight.crashed) {
       if (!crashTime) {
         crashTime = time;
+        audio.crash(flight.pos);
         msg.textContent = 'Crashed! Restarting…';
       } else if (time - crashTime > 2.5) {
         reset();
@@ -158,6 +163,8 @@ function frame() {
   plane.quaternion.copy(flight.quat);
   views.update(flight, dt, groundAt);
   env.followSun(flight.pos);
+  audio.listener = camera.position;
+  audio.setEngine(flight.throttle, flight.speed, flight.pos, !flight.crashed && !frozen);
 
   const inst = POSE === 'cockpit'
     ? { speedKt: 210, altFt: 1450, headingDeg: 20, vsiFpm: 300, pitchDeg: 3, bankDeg: -10, turnRate: -1.5 }
@@ -171,6 +178,7 @@ function frame() {
     `${VIEW_NAMES[views.view]} view`,
     `Speed  ${inst.speedKt.toFixed(0).padStart(4)} kt`,
     `Alt    ${inst.altFt.toFixed(0).padStart(5)} ft`,
+    `Thr    ${(flight.throttle * 100).toFixed(0).padStart(4)} %`,
     `Popped ${combat.score}   Left ${combat.remaining}`,
   ].join('\n');
 
@@ -193,6 +201,7 @@ window.__game = {
   get stats() { return stats; },
   get flight() { return flight; },
   get combat() { return combat; },
+  get audio() { return audio; },
   get views() { return views; },
   renderer, scene, camera, poseQuat,
   setView(v) { views.set(v); },

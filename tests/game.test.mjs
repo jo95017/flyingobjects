@@ -82,3 +82,14 @@ test('heightfield samples, mirrors at the edges and respects water', () => {
   assert.ok(Math.abs(hf.terrainAt(0, 260) - hf.terrainAt(0, 60)) < 1e-4, 'period 2*size');
   assert.equal(hf.groundAt(-50, 50), 5, 'water floor');
 });
+
+test('throttle: full power speeds up, idle slows down, and it is clamped', () => {
+  const full = createFlight({ pos: [0, 500, 0], heading: 0 });
+  run(full, { pitch: 0, roll: 0, throttle: 1 }, 20);
+  assert.equal(full.throttle, 1);
+  assert.ok(full.speed > 100, `full ${full.speed}`);
+  const idle = createFlight({ pos: [0, 500, 0], heading: 0 });
+  run(idle, { pitch: 0, roll: 0, throttle: -1 }, 5);
+  assert.equal(idle.throttle, 0);
+  assert.ok(idle.speed < 70, `idle ${idle.speed}`);
+});

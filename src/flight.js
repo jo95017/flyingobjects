@@ -4,8 +4,10 @@
 import { Quaternion, Vector3, Matrix4 } from 'three';
 
 export const G = 9.81;
-const DRAG = 0.0012;               // per metre: level cruise ~85 m/s
-const THRUST = DRAG * 85 * 85;
+const DRAG = 0.0012;               // per metre
+const MAX_THRUST = DRAG * 110 * 110; // full throttle: level top speed ~110 m/s
+export const CRUISE_THROTTLE = (85 / 110) ** 2;   // level cruise ~85 m/s
+const THROTTLE_RATE = 0.5;         // per second while = or - is held
 const STALL = 40;                  // m/s, below this the nose drops
 const PITCH_RATE = 0.9;            // rad/s at full stick
 const ROLL_RATE = 2.2;
@@ -34,6 +36,7 @@ export function createFlight({ pos, heading, pitch = 0, bank = 0, speed = 85 }) 
     pos: new Vector3(...pos),
     quat: poseQuat(heading, pitch, bank),
     speed,
+    throttle: CRUISE_THROTTLE,
     vy: 0,
     turnRate: 0,
     stick: { pitch: 0, roll: 0 },
@@ -53,13 +56,14 @@ export function attitude(s) {
   return { pitch, bank };
 }
 
-// input: { pitch: -1..1 (+1 nose up), roll: -1..1 (+1 roll right) }
+// input: { pitch: -1..1 (+1 nose up), roll: -1..1 (+1 roll right), throttle: -1, 0 or +1 (optional) }
 // groundAt(x, z) gives the surface height under a point.
 export function step(s, input, dt, groundAt) {
   if (s.crashed) return s;
   const k = Math.min(1, dt * STICK_LAG);
   s.stick.pitch += (input.pitch - s.stick.pitch) * k;
   s.stick.roll += (input.roll - s.stick.roll) * k;
+  s.throttle = Math.max(0, Math.min(1, s.throttle + (input.throttle ?? 0) * THROTTLE_RATE * dt));
 
   let pitchRate = s.stick.pitch * PITCH_RATE;
   if (s.speed < STALL) pitchRate -= (STALL - s.speed) * 0.06;
@@ -74,7 +78,7 @@ export function step(s, input, dt, groundAt) {
   s.turnRate = (G * Math.tan(b) / Math.max(s.speed, 20)) * Math.cos(pitch);
   s.quat.premultiply(tmpQ.setFromAxisAngle(Y, -s.turnRate * dt)).normalize();
 
-  s.speed += (THRUST - DRAG * s.speed * s.speed - G * Math.sin(pitch)) * dt;
+  s.speed += (MAX_THRUST * s.throttle - DRAG * s.speed * s.speed - G * Math.sin(pitch)) * dt;
   s.speed = Math.max(25, s.speed);
 
   forward(s, tmpV);

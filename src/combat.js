@@ -1,4 +1,4 @@
-// Balloon targets, guns, tracers, hit detection and pop explosions.
+// Balloon targets, guns, tracers, hit detection and pop explosions (sounds in audio.js).
 
 import * as THREE from 'three';
 
@@ -20,46 +20,10 @@ export function segmentHitsSphere(p0, p1, c, r) {
   return qx * qx + qy * qy + qz * qz <= r * r;
 }
 
-class Sound {
-  constructor() { this.ctx = null; }
-
-  ensure() {
-    if (!this.ctx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return null;
-      this.ctx = new AC();
-    }
-    if (this.ctx.state === 'suspended') this.ctx.resume();
-    return this.ctx;
-  }
-
-  burst(duration, freq, gain, q = 1) {
-    const ctx = this.ensure();
-    if (!ctx) return;
-    const len = Math.floor(ctx.sampleRate * duration);
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 3;
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    const filt = ctx.createBiquadFilter();
-    filt.type = 'bandpass';
-    filt.frequency.value = freq;
-    filt.Q.value = q;
-    const g = ctx.createGain();
-    g.gain.value = gain;
-    src.connect(filt).connect(g).connect(ctx.destination);
-    src.start();
-  }
-
-  gun() { this.burst(0.06, 900, 0.25, 0.8); }
-  pop() { this.burst(0.25, 1400, 0.9, 0.6); this.burst(0.5, 300, 0.5, 0.5); }
-}
-
 export class Combat {
-  constructor(scene, balloonsGltf, world) {
+  constructor(scene, balloonsGltf, world, audio) {
     this.scene = scene;
-    this.sound = new Sound();
+    this.audio = audio;
     this.score = 0;
     this.cooldown = 0;
     this.gunIndex = 0;
@@ -128,7 +92,7 @@ export class Combat {
       mesh.lookAt(muzzle.clone().add(vel));
       this.scene.add(mesh);
       this.bullets.push({ pos: muzzle, prev: muzzle.clone(), vel, age: 0, mesh });
-      this.sound.gun();
+      this.audio.gun(muzzle);
     }
   }
 
@@ -211,10 +175,10 @@ export class Combat {
     b.root.visible = false;
     b.respawnAt = time + RESPAWN;
     this.score += 1;
-    this.sound.pop();
     const centre = new THREE.Vector3();
     b.hit.forEach((h) => centre.add(h.world));
     centre.divideScalar(b.hit.length);
+    this.audio.pop(centre);
     for (let k = 0; k < 140; k++) {
       const mat = new THREE.MeshStandardMaterial({
         color: b.color, roughness: 0.25, side: THREE.DoubleSide, transparent: true,
