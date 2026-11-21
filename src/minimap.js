@@ -36,6 +36,7 @@ export class Minimap {
     const ctx = this.ctx;
     const dpr = window.devicePixelRatio || 1;
     const size = this.canvas.clientWidth;
+    if (size < 8) return;                  // hidden (?clean) or too small to draw
     if (this.canvas.width !== Math.round(size * dpr)) {
       this.canvas.width = this.canvas.height = Math.round(size * dpr);
     }
