@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-21 (later)
+- Throttle on = / -, synthesised engine, gun, pop and crash sounds.
+- Seven more balloon animals (giraffe, penguin, octopus, whale, lion,
+  dinosaur, turtle); 22 balloons in the world, some animals repeated.
+- Radiator now attached under the starboard wing, with an oil cooler
+  under the port wing.
+
 ## 2026-11-21
 - Browser flight simulator: arrow-key stick, automatic rudder, nine views,
   wing guns, seven cartoon-animal balloons that pop into latex shards.

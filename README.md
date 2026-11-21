@@ -1,7 +1,9 @@
 # Balloon Patrol
 
 A minimal flight simulator that runs in the browser. Fly a little red fighter
-over farmland, lakes and mountains and pop the cartoon-animal balloons.
+over farmland, lakes and mountains and pop the 22 cartoon-animal balloons
+(pig, elephant, duck, cat, bear, frog, bunny, giraffe, penguin, octopus,
+whale, lion, dinosaur and turtle).
 
 ## Setup
 

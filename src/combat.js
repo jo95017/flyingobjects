@@ -31,9 +31,9 @@ export class Combat {
     this.debris = [];
     this.puffs = [];
     this.balloons = world.balloons.map((b) => {
-      const model = balloonsGltf.getObjectByName(`Balloon_${b.name}`);
-      if (!model) throw new Error(`balloons.glb has no Balloon_${b.name}`);
-      model.removeFromParent();
+      const proto = balloonsGltf.getObjectByName(`Balloon_${b.model}`);
+      if (!proto) throw new Error(`balloons.glb has no Balloon_${b.model}`);
+      const model = proto.clone();      // repeats share geometry and materials
       const root = new THREE.Group();
       root.add(model);
       root.position.set(b.pos[0], b.pos[2], -b.pos[1]);

@@ -304,6 +304,11 @@ class Surface:
         c = self.chord(s)
         return (s * self.semi, self.qy - 0.25 * c + xc * c, self.z0 + abs(s) * self.semi * self.dih + zf * c)
 
+    def bottom(self, s, xc):
+        t = self.thick(s)
+        yt = 5 * t * (0.2969 * math.sqrt(xc) - 0.1260 * xc - 0.3516 * xc ** 2 + 0.2843 * xc ** 3 - 0.1036 * xc ** 4)
+        return self.point(s, xc, self.camber * 4 * xc * (1 - xc) - yt)
+
     def top(self, s, xc, lift=0.004):
         x, y, z = self.point(s, xc, surface_z(xc, self.thick(s), self.camber))
         return (x, y, z + lift)
@@ -523,7 +528,11 @@ def aeroplane():
     x, y, z = WING.point(0.7, 0.0, 0.0)
     parts.append(tube("Pitot", [(x, y + 0.2, z - 0.05), (x, y - 0.45, z - 0.05)], 0.012, m["metal"], sides=6))
     parts.append(uv_sphere("ChinScoop", (0, -2.3, -0.62), (0.28, 0.9, 0.2), m["paint"]))
-    parts.append(uv_sphere("Radiator", (-1.5, -0.5, -0.62), (0.32, 0.8, 0.14), m["paint"]))
+    # Radiator under the starboard wing, smaller oil cooler under the port wing,
+    # each sunk 40% into the wing's lower surface so it is attached.
+    for name, s_pos, size in (("Radiator", -0.3, (0.32, 0.8, 0.16)), ("OilCooler", 0.3, (0.2, 0.55, 0.12))):
+        x, y, z = WING.bottom(s_pos, 0.45)
+        parts.append(uv_sphere(name, (x, y, z - 0.6 * size[2]), size, m["paint"]))
 
     layers = [(1.0, m["yellow"]), (0.8, m["navy"]), (0.32, m["white"])]
     for side in (-1, 1):
@@ -616,6 +625,128 @@ ANIMALS = {
 }
 
 
+def _ring(n, centre, radius, axis_plane, scale, color, name):
+    """Spheres in a ring around `centre` (axis_plane 'xz' = facing -Y)."""
+    out = []
+    for k in range(n):
+        a = 2 * math.pi * k / n
+        if axis_plane == "xz":
+            co = (centre[0] + radius * math.cos(a), centre[1], centre[2] + radius * math.sin(a))
+        else:
+            co = (centre[0] + radius * math.cos(a), centre[1] + radius * math.sin(a), centre[2])
+        out.append((f"{name}{k}", color, co, None, scale))
+    return out
+
+
+def _on_ellipsoid(centre, radii, dirs, scale, color, name, lift=0.15):
+    """Spheres stuck on an ellipsoid's surface along the given directions."""
+    out = []
+    for k, d in enumerate(dirs):
+        n = math.sqrt(sum(v * v for v in d))
+        co = tuple(centre[i] + (radii[i] + lift) * d[i] / n for i in range(3))
+        out.append((f"{name}{k}", color, co, None, scale))
+    return out
+
+
+def _tentacles():
+    balls = []
+    for k in range(8):
+        a = 2 * math.pi * (k + 0.5) / 8
+        c, sn = math.cos(a), math.sin(a)
+        for rad, z, r in ((2.0, -1.4, 1.35), (3.0, -2.8, 1.15), (3.9, -3.7, 1.0), (4.7, -3.6, 0.85), (5.2, -2.9, 0.7)):
+            balls.append(("B", (c * rad, sn * rad, z), r, None))
+    return balls
+
+
+ANIMALS.update({
+    "Giraffe": {
+        "color": "#f6c945",
+        "balls": [("E", (0, 0.5, 0), 3.8, (0.9, 1.3, 0.8)),
+                  ("E", (1.3, -1.4, -3.0), 1.7, (0.6, 0.6, 1.6)), ("E", (-1.3, -1.4, -3.0), 1.7, (0.6, 0.6, 1.6)),
+                  ("E", (1.3, 2.4, -3.0), 1.7, (0.6, 0.6, 1.6)), ("E", (-1.3, 2.4, -3.0), 1.7, (0.6, 0.6, 1.6)),
+                  ("E", (0, -2.6, 3.0), 2.3, (0.7, 0.7, 1.6)), ("E", (0, -3.5, 5.6), 2.1, (0.65, 0.65, 1.5)),
+                  ("E", (0, -4.5, 7.3), 2.2, (0.8, 1.3, 0.8)),
+                  ("B", (0.5, -4.1, 8.7), 0.6, None), ("B", (-0.5, -4.1, 8.7), 0.6, None),
+                  ("B", (0, 3.4, 0.8), 0.6, None)],
+        "extras": [("Muzzle", "#ffe39a", (0, -4.5, 7.1), (0, -1, -0.2), (0.6, 0.5, 0.45)),
+                   ("HornL", "#9a5a22", (0.5, -4.1, 9.15), None, (0.33, 0.33, 0.33)),
+                   ("HornR", "#9a5a22", (-0.5, -4.1, 9.15), None, (0.33, 0.33, 0.33))]
+                  + [(f"Spot{k}", "#b8681e", (0, 0.5, 0), d, (0.55, 0.55, 0.55)) for k, d in enumerate(
+                      [(0.3, -0.3, 1), (-0.4, 0.5, 0.9), (0.9, 0.3, 0.4), (-0.9, -0.3, 0.3), (0.3, 0.9, 0.5),
+                       (0.8, -0.6, 0.1), (-0.7, 0.8, -0.1), (0.1, 0.2, 1)])],
+        "eyes": [((0, -4.5, 7.3), (0.5, -0.6, 0.5)), ((0, -4.5, 7.3), (-0.5, -0.6, 0.5))],
+    },
+    "Penguin": {
+        "color": "#262a33",
+        "balls": [("E", (0, 0, 0), 4.2, (1.0, 0.9, 1.25)), ("B", (0, -0.4, 3.6), 3.0, None),
+                  ("E", (2.6, 0, 0.6), 2.0, (0.3, 0.6, 1.0)), ("E", (-2.6, 0, 0.6), 2.0, (0.3, 0.6, 1.0))],
+        "extras": [("Belly", "#f6f4ef", (0, 0, -0.2), (0, -1, -0.1), (1.9, 0.6, 2.4)),
+                   ("Face", "#f6f4ef", (0, -0.4, 3.6), (0, -1, 0.1), (1.25, 0.4, 1.0)),
+                   ("Beak", "#ff9a1f", (0, -0.4, 3.3), (0, -1, -0.15), (0.5, 0.75, 0.35)),
+                   ("FootL", "#ff9a1f", (0.95, -1.0, -3.9), None, (0.7, 1.1, 0.3)),
+                   ("FootR", "#ff9a1f", (-0.95, -1.0, -3.9), None, (0.7, 1.1, 0.3))],
+        "eyes": [((0, -0.4, 3.6), (0.4, -0.8, 0.45)), ((0, -0.4, 3.6), (-0.4, -0.8, 0.45))],
+    },
+    "Octopus": {
+        "color": "#b26cf0",
+        "balls": [("E", (0, 0, 1.6), 4.8, (1.0, 1.0, 1.2))] + _tentacles(),
+        "extras": [(f"Spot{k}", "#dcaaff", (0, 0, 1.6), d, (0.6, 0.6, 0.6)) for k, d in enumerate(
+                      [(0.4, 0.3, 1), (-0.5, 0.2, 0.9), (0.1, 0.7, 0.8), (0.8, 0.5, 0.5), (-0.8, 0.6, 0.4), (0, 0.9, 0.2)])],
+        "eyes": [((0, 0, 1.6), (0.38, -0.85, 0.15)), ((0, 0, 1.6), (-0.38, -0.85, 0.15))],
+    },
+    "Whale": {
+        "color": "#4a90da",
+        "balls": [("E", (0, 0, 0), 5.0, (1.0, 1.6, 0.85)), ("B", (0, 4.6, 0.4), 1.8, None),
+                  ("B", (0, 6.1, 0.9), 1.3, None),
+                  ("E", (1.6, 7.1, 1.2), 1.8, (1.0, 0.5, 0.25)), ("E", (-1.6, 7.1, 1.2), 1.8, (1.0, 0.5, 0.25)),
+                  ("E", (3.0, -1.5, -1.4), 1.8, (0.9, 0.5, 0.2)), ("E", (-3.0, -1.5, -1.4), 1.8, (0.9, 0.5, 0.2))],
+        "extras": [("Belly", "#e2edf6", (0, -1, 0), (0, -0.4, -1), (2.4, 3.4, 1.0)),
+                   ("Spout", "#bfe8ff", (0, -2.0, 4.6), None, (0.45, 0.45, 1.3)),
+                   ("SpoutL", "#bfe8ff", (0.9, -2.0, 5.6), None, (0.35, 0.35, 0.35)),
+                   ("SpoutR", "#bfe8ff", (-0.9, -2.0, 5.6), None, (0.35, 0.35, 0.35))],
+        "eyes": [((0, -3.2, 0.2), (0.9, -0.3, 0.25)), ((0, -3.2, 0.2), (-0.9, -0.3, 0.25))],
+    },
+    "Lion": {
+        "color": "#f2b43e",
+        "balls": [("E", (0, 0.6, 0), 4.0, (1.0, 1.35, 0.9)), ("B", (0, -3.4, 1.9), 3.2, None),
+                  ("B", (1.4, -1.0, -2.4), 1.4, None), ("B", (-1.4, -1.0, -2.4), 1.4, None),
+                  ("B", (1.4, 2.4, -2.4), 1.4, None), ("B", (-1.4, 2.4, -2.4), 1.4, None),
+                  ("B", (0, 4.4, 0.3), 0.8, None), ("B", (0, 5.2, 0.9), 0.7, None), ("B", (0, 5.6, 1.7), 0.7, None),
+                  ("B", (1.5, -3.2, 3.9), 1.0, None), ("B", (-1.5, -3.2, 3.9), 1.0, None)],
+        "extras": _ring(12, (0, -2.8, 1.9), 2.1, "xz", (0.95, 0.95, 0.95), "#b8611b", "Mane")
+                  + [("Tuft", "#b8611b", (0, 5.75, 2.4), None, (0.7, 0.7, 0.7)),
+                     ("Muzzle", "#ffe6b2", (0, -3.4, 1.5), (0, -1, -0.15), (0.85, 0.5, 0.6)),
+                     ("Nose", "#7a3b1b", (0, -3.4, 1.85), (0, -1, 0.05), (0.32, 0.2, 0.22))],
+        "eyes": [((0, -3.4, 1.9), (0.42, -0.8, 0.45)), ((0, -3.4, 1.9), (-0.42, -0.8, 0.45))],
+    },
+    "Dinosaur": {
+        "color": "#7fd66c",
+        "balls": [("E", (0, 0.5, 0), 4.2, (1.0, 1.3, 0.9)), ("B", (0, -2.6, 2.2), 1.8, None),
+                  ("B", (0, -3.4, 3.8), 1.6, None), ("E", (0, -4.3, 5.3), 2.6, (0.9, 1.25, 0.8)),
+                  ("B", (0, 4.2, 0.0), 1.6, None), ("B", (0, 5.6, -0.3), 1.2, None), ("B", (0, 6.8, -0.4), 0.9, None),
+                  ("B", (1.6, -1.0, -2.6), 1.5, None), ("B", (-1.6, -1.0, -2.6), 1.5, None),
+                  ("B", (1.6, 2.2, -2.6), 1.5, None), ("B", (-1.6, 2.2, -2.6), 1.5, None)],
+        "extras": [(f"Spike{k}", "#ff9d36", (0, y, 0), (0, y * 0.3, 1), (0.4, 0.7, 0.75))
+                   for k, y in enumerate((-1.6, -0.5, 0.6, 1.7))]
+                  + [("Belly", "#dcf5a6", (0, 0, -0.5), (0, -0.6, -0.8), (1.6, 1.2, 1.2))],
+        "eyes": [((0, -4.3, 5.3), (0.45, -0.7, 0.5)), ((0, -4.3, 5.3), (-0.45, -0.7, 0.5))],
+    },
+    "Turtle": {
+        "color": "#82d25e",
+        "balls": [("E", (0, 0, -0.4), 3.6, (1.1, 1.2, 0.5)), ("B", (0, -3.7, 0.3), 2.3, None),
+                  ("E", (2.6, -2.0, -0.8), 1.6, (1.0, 0.7, 0.5)), ("E", (-2.6, -2.0, -0.8), 1.6, (1.0, 0.7, 0.5)),
+                  ("E", (2.6, 2.0, -0.8), 1.6, (1.0, 0.7, 0.5)), ("E", (-2.6, 2.0, -0.8), 1.6, (1.0, 0.7, 0.5)),
+                  ("B", (0, 3.4, -0.5), 0.8, None)],
+        "extras": [("Shell", "#8d5b2c", (0, 0, 0.3), None, (3.1, 3.4, 2.0))]
+                  + _on_ellipsoid((0, 0, 0.3), (3.1, 3.4, 2.0),
+                                  [(0, 0, 1), (0.6, 0.5, 0.6), (-0.6, 0.5, 0.6), (0.6, -0.5, 0.6), (-0.6, -0.5, 0.6),
+                                   (0, 0.8, 0.5), (0, -0.8, 0.5), (0.9, 0, 0.4), (-0.9, 0, 0.4)],
+                                  (0.75, 0.75, 0.3), "#c79552", "ShellSpot", lift=-0.12),
+        "eyes": [((0, -3.7, 0.3), (0.45, -0.75, 0.45)), ((0, -3.7, 0.3), (-0.45, -0.75, 0.45))],
+    },
+})
+
+
 def to_mesh(obj, target_faces):
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
@@ -670,6 +801,8 @@ def balloon(name, spec, m_shared):
             loc, nrm = surface_hit(body, co, direction)
             centre = loc - nrm * (0.25 * min(scale))
         parts.append(uv_sphere(f"{name}{ename}", centre, scale, mat, seg=20, rings=12))
+        if max(scale) > 1.5:
+            spheres.append([centre.x, centre.y, centre.z, 0.85 * max(scale)])
     for i, (co, direction) in enumerate(spec["eyes"]):
         loc, nrm = surface_hit(body, co, direction)
         parts.append(uv_sphere(f"{name}EyeWhite{i}", loc + nrm * 0.05, (0.62, 0.62, 0.62), m_shared["eyewhite"], seg=16, rings=10))
@@ -1102,25 +1235,41 @@ def main():
         p = three_pos(pose["pos"]) + f * dist + r * lateral + np.array([0, dz, 0])
         return [float(p[0]), float(-p[2]), float(p[1])]
 
-    placements = {
-        "Pig": ahead(pose_chase, 120, -34, 6),
-        "Elephant": ahead(pose_chase, 300, 75, 35),
-        "Duck": ahead(pose_chase, 560, -120, 10),
-        "Bear": ahead(pose_cockpit, 170, 0, 9),
-        "Cat": [900.0, 300.0, 330.0],
-        "Frog": [-1300.0, -300.0, 260.0],
-        "Bunny": [100.0, 1600.0, 420.0],
-    }
-    yaw = {"Pig": 70.0, "Elephant": -50.0, "Duck": 110.0, "Bear": 160.0, "Cat": 20.0, "Frog": -120.0, "Bunny": 200.0}
+    # Hand-placed targets: the first four sit in the two reference views.
+    h_grid = np.fromfile(os.path.join(ASSETS, "terrain", "height.bin"), np.float32).reshape(T.HN, T.HN)
+
+    def above_ground(x, y, agl):
+        return [x, y, float(T.sample_grid(h_grid, np.array([x]), np.array([y]))[0]) + agl]
+
+    placed = [  # (id, model, position, yaw)
+        ("Pig", "Pig", ahead(pose_chase, 120, -34, 6), 70.0),
+        ("Elephant", "Elephant", ahead(pose_chase, 300, 75, 35), -50.0),
+        ("Duck", "Duck", ahead(pose_chase, 560, -120, 10), 110.0),
+        ("Bear", "Bear", ahead(pose_cockpit, 170, 0, 9), 160.0),
+        ("Cat", "Cat", [900.0, 300.0, 330.0], 20.0),
+        ("Frog", "Frog", [-1300.0, -300.0, 260.0], -120.0),
+        ("Bunny", "Bunny", [100.0, 1600.0, 420.0], 200.0),
+    ]
+    for ident, model, x, y, agl, yaw_deg in (
+        ("Giraffe", "Giraffe", -200, -900, 220, 30), ("Penguin", "Penguin", 1300, -1200, 260, -60),
+        ("Octopus", "Octopus", 300, 300, 300, 140), ("Whale", "Whale", 700, 1000, 350, 80),
+        ("Lion", "Lion", -1500, -1700, 240, 200), ("Dinosaur", "Dinosaur", 1800, 200, 380, -30),
+        ("Turtle", "Turtle", -900, 600, 260, 100), ("Pig2", "Pig", 2200, -2400, 250, 10),
+        ("Duck2", "Duck", -2300, 500, 280, 60), ("Elephant2", "Elephant", -400, 2300, 300, 170),
+        ("Cat2", "Cat", 1400, -2900, 230, 250), ("Whale2", "Whale", -2600, -2600, 320, 300),
+        ("Octopus2", "Octopus", 2600, 1500, 400, 20), ("Penguin2", "Penguin", -1800, 2000, 300, 90),
+        ("Giraffe2", "Giraffe", 900, -3300, 230, 0),
+    ):
+        placed.append((ident, model, above_ground(float(x), float(y), agl), float(yaw_deg)))
     world = {
         "sun": {"azimuth": SUN_AZ, "elevation": SUN_EL, "strength": SUN_STRENGTH,
                 "dirThree": [float(v) for v in three_pos(sun_dir_blender())]},
         "fog": {"sigma": FOG_SIGMA, "color": [c * SKY_SCALE for c in HORIZON]},
         "eye": [float(v) for v in C @ np.array(EYE)],
         "cockpitPitch": COCKPIT_PITCH, "fov": {"chase": FOV_CHASE, "cockpit": FOV_COCKPIT},
-        "balloons": [{"name": n, "pos": placements[n], "yaw": yaw[n],
-                      "hit": [[float(s[0]), float(s[2]), float(-s[1]), float(s[3])] for s in hit[n]]}
-                     for n in ANIMALS],
+        "balloons": [{"name": ident, "model": model, "pos": [float(v) for v in pos], "yaw": yaw_deg,
+                      "hit": [[float(s[0]), float(s[2]), float(-s[1]), float(s[3])] for s in hit[model]]}
+                     for ident, model, pos, yaw_deg in placed],
         "poses": {"chase": pose_chase, "cockpit": pose_cockpit},
     }
     with open(os.path.join(ASSETS, "world.json"), "w") as f:
@@ -1176,8 +1325,18 @@ def main():
     sun.data.angle = math.radians(1.2)
     sun.rotation_euler = Vector(sun_dir_blender()).to_track_quat("Z", "Y").to_euler()
 
-    for name, root in balloons.items():
-        b = next(x for x in world["balloons"] if x["name"] == name)
+    used = set()
+    for b in world["balloons"]:
+        src = balloons[b["model"]]
+        if b["model"] in used:            # repeat animal: linked copy sharing the meshes
+            root = link(bpy.data.objects.new(f"Balloon_{b['name']}", None))
+            for child in src.children:
+                c = child.copy()
+                link(c)
+                c.parent = root
+        else:
+            root = src
+            used.add(b["model"])
         root.location = b["pos"]
         root.rotation_euler = (0, 0, math.radians(-b["yaw"]))
 
