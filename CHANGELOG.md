@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-21 (realistic flight)
+- R toggles a realistic flight model: lift and drag from angle of attack,
+  stall past ~15 deg with wing drop and spin, speed-dependent controls.
+  Restart moves from R to Enter.
+
 ## 2026-11-21 (later)
 - Throttle on = / -, synthesised engine, gun, pop and crash sounds.
 - Seven more balloon animals (giraffe, penguin, octopus, whale, lion,

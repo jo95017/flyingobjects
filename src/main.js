@@ -7,7 +7,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildWorld } from './world.js';
-import { createFlight, step, instruments, poseQuat } from './flight.js';
+import { createFlight, step, instruments, poseQuat, setRealistic } from './flight.js';
 import { Views, VIEW_NAMES } from './views.js';
 import { Combat } from './combat.js';
 import { DIAL_NAMES, drawDial } from './dials.js';
@@ -97,11 +97,13 @@ const views = new Views(camera, world);
 // ---- state
 let flight;
 let crashTime = 0;
+let realistic = false;
 function reset() {
   const p = POSE ? world.poses[POSE] : null;
   flight = p
     ? createFlight({ pos: [p.pos[0], p.pos[2], -p.pos[1]], heading: p.heading, pitch: p.pitch, bank: p.bank })
     : createFlight(START);
+  setRealistic(flight, realistic);
   crashTime = 0;
   msg.textContent = '';
 }
@@ -118,7 +120,11 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   const digit = /^Digit([1-9])$/.exec(e.code) || /^Numpad([1-9])$/.exec(e.code);
   if (digit) views.set(Number(digit[1]));
-  if (e.code === 'KeyR') reset();
+  if (e.code === 'Enter' || e.code === 'NumpadEnter') reset();
+  if (e.code === 'KeyR' && !e.repeat) {
+    realistic = !realistic;
+    setRealistic(flight, realistic);
+  }
   audio.ensure();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
@@ -180,6 +186,8 @@ function frame() {
     `Alt    ${inst.altFt.toFixed(0).padStart(5)} ft`,
     `Thr    ${(flight.throttle * 100).toFixed(0).padStart(4)} %`,
     `Popped ${combat.score}   Left ${combat.remaining}`,
+    `Flight ${realistic ? 'realistic' : 'arcade'} (R)`,
+    realistic && flight.stall > 0.3 ? '** STALL **' : '',
   ].join('\n');
 
   composer.render(dt);
@@ -202,6 +210,7 @@ window.__game = {
   get flight() { return flight; },
   get combat() { return combat; },
   get audio() { return audio; },
+  get realistic() { return realistic; },
   get views() { return views; },
   renderer, scene, camera, poseQuat,
   setView(v) { views.set(v); },

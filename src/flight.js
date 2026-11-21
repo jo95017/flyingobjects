@@ -1,4 +1,7 @@
-// Arcade flight model with automatic (coordinated) rudder.
+// Two flight models sharing one state, both with an automatic (coordinated) rudder:
+//  - arcade (default): the aeroplane flies exactly where the nose points;
+//  - realistic: lift and drag from angle of attack, a real stall with wing drop and
+//    spin, control authority that grows with airspeed. Toggle with setRealistic().
 // Three.js axes: x east, y up, z south. Aeroplane local axes: x = left, y = up, z = forward.
 
 import { Quaternion, Vector3, Matrix4 } from 'three';
@@ -12,6 +15,20 @@ const STALL = 40;                  // m/s, below this the nose drops
 const PITCH_RATE = 0.9;            // rad/s at full stick
 const ROLL_RATE = 2.2;
 const STICK_LAG = 8;               // 1/s smoothing of the keyboard stick
+
+// Realistic model: a light fighter, 3000 kg, 22 m2 wing.
+const MASS = 3000;
+const WING_AREA = 22;
+const CL0 = 0.15;                  // lift coefficient at zero angle of attack
+const CL_SLOPE = 5.0;              // per radian
+export const ALPHA_CRIT = 0.26;    // rad (~15 deg): the wing stalls beyond this
+const CD0 = 0.025;
+const K_INDUCED = 0.045;
+const T_MAX = 4620;                // N, static thrust at full throttle, falling with speed
+const Q_REF = 0.5 * 1.1 * 85 * 85; // dynamic pressure at cruise: control authority scale
+const ALPHA_TRIM = 0.04;           // hands-off angle of attack: about level cruise
+const ALPHA_STICK = 0.32;          // full back stick asks for ALPHA_TRIM + this: holding it stalls the wing
+const SUBSTEP = 1 / 120;
 
 const X = new Vector3(1, 0, 0);
 const Y = new Vector3(0, 1, 0);
@@ -41,7 +58,41 @@ export function createFlight({ pos, heading, pitch = 0, bank = 0, speed = 85 }) 
     turnRate: 0,
     stick: { pitch: 0, roll: 0 },
     crashed: false,
+    realistic: false,
+    vel: new Vector3(0, 0, 1).applyQuaternion(poseQuat(heading, pitch, bank)).multiplyScalar(speed),
+    rates: { pitch: 0, roll: 0, yaw: 0 },   // body rates, rad/s: nose up, roll right, yaw right
+    alpha: 0,
+    stall: 0,                               // 0 = flying, 1 = fully stalled
+    dropDir: 0,                             // which wing drops in a stall: +1 right, -1 left
   };
+}
+
+// Switch models in flight, carrying the current speed over.
+export function setRealistic(s, on) {
+  if (on === s.realistic) return;
+  if (on) {
+    forward(s, s.vel).multiplyScalar(s.speed);
+    s.rates.pitch = s.rates.roll = s.rates.yaw = 0;
+  } else {
+    s.speed = Math.max(25, s.vel.length());
+    s.alpha = s.stall = s.dropDir = 0;
+  }
+  s.realistic = on;
+}
+
+const smoothstep = (e0, e1, x) => {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+};
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+// Lift and drag coefficients against angle of attack, with a stall past ALPHA_CRIT
+// that falls back to flat-plate lift.
+export function aero(alpha) {
+  const stall = smoothstep(ALPHA_CRIT, ALPHA_CRIT + 0.08, Math.abs(alpha));
+  const cl = (CL0 + CL_SLOPE * alpha) * (1 - stall) + 1.1 * Math.sin(2 * alpha) * stall;
+  const cd = CD0 + K_INDUCED * cl * cl + 1.3 * Math.sin(alpha) ** 2 * stall;
+  return { cl, cd, stall };
 }
 
 export function forward(s, out = new Vector3()) { return out.copy(Z).applyQuaternion(s.quat); }
@@ -64,7 +115,10 @@ export function step(s, input, dt, groundAt) {
   s.stick.pitch += (input.pitch - s.stick.pitch) * k;
   s.stick.roll += (input.roll - s.stick.roll) * k;
   s.throttle = Math.max(0, Math.min(1, s.throttle + (input.throttle ?? 0) * THROTTLE_RATE * dt));
+  return s.realistic ? stepRealistic(s, dt, groundAt) : stepArcade(s, dt, groundAt);
+}
 
+function stepArcade(s, dt, groundAt) {
   let pitchRate = s.stick.pitch * PITCH_RATE;
   if (s.speed < STALL) pitchRate -= (STALL - s.speed) * 0.06;
 
@@ -86,6 +140,79 @@ export function step(s, input, dt, groundAt) {
   s.pos.addScaledVector(tmpV, s.speed * dt);
 
   if (s.pos.y - groundAt(s.pos.x, s.pos.z) < 1.2) s.crashed = true;
+  return s;
+}
+
+const qInv = new Quaternion();
+const vb = new Vector3();
+const vhat = new Vector3();
+const leftW = new Vector3();
+const fwdW = new Vector3();
+const liftDir = new Vector3();
+const acc = new Vector3();
+
+function stepRealistic(s, dt, groundAt) {
+  const n = Math.max(1, Math.ceil(dt / SUBSTEP));
+  const h = dt / n;
+  const headingBefore = Math.atan2(s.vel.x, -s.vel.z);
+  for (let i = 0; i < n && !s.crashed; i++) {
+    const v = Math.max(s.vel.length(), 1);
+    vhat.copy(s.vel).divideScalar(v);
+    vb.copy(s.vel).applyQuaternion(qInv.copy(s.quat).invert());
+    const alpha = Math.atan2(-vb.y, vb.z);
+    const beta = Math.atan2(vb.x, vb.z);           // + = sliding towards the left wing
+    const rho = 1.225 * Math.exp(-s.pos.y / 8500);
+    const qbar = 0.5 * rho * v * v;
+    const qn = Math.max(qbar / Q_REF, 0.03);
+    const { cl, cd, stall } = aero(alpha);
+
+    // Forces (world frame).
+    leftW.copy(X).applyQuaternion(s.quat);
+    fwdW.copy(Z).applyQuaternion(s.quat);
+    liftDir.crossVectors(vhat, leftW).normalize();
+    const thrust = s.throttle * T_MAX * clamp(1.4 - v / 200, 0.3, 1.4);
+    acc.copy(fwdW).multiplyScalar(thrust)
+      .addScaledVector(liftDir, cl * qbar * WING_AREA)
+      .addScaledVector(vhat, -cd * qbar * WING_AREA)
+      .addScaledVector(leftW, -0.8 * beta * qbar * WING_AREA)
+      .divideScalar(MASS);
+    acc.y -= G;
+    s.vel.addScaledVector(acc, h);
+    s.pos.addScaledVector(s.vel, h);
+
+    // Stall: one wing drops (and keeps dropping, a spin) until the angle of attack comes down.
+    if (stall > 0.2 && s.dropDir === 0) {
+      s.dropDir = Math.abs(s.rates.roll) > 0.05 ? Math.sign(s.rates.roll)
+        : Math.abs(beta) > 0.01 ? -Math.sign(beta) : (Math.random() < 0.5 ? -1 : 1);
+    } else if (stall < 0.05) {
+      s.dropDir = 0;
+    }
+
+    // Moments: the elevator asks for an angle of attack, the wing and tail push back;
+    // authority and damping scale with dynamic pressure.
+    const r = s.rates;
+    const alphaCmd = ALPHA_TRIM + s.stick.pitch * ALPHA_STICK;
+    const sq = Math.sqrt(qn);
+    r.pitch += (qn * 30 * (alphaCmd - alpha) - 7 * sq * r.pitch) * h;
+    r.roll += (qn * 12.6 * s.stick.roll - 6 * sq * (1 - 2.2 * stall) * r.roll + s.dropDir * qn * 25 * stall) * h;
+    // Automatic rudder: limited authority to cancel sideslip, which a spin can overpower.
+    r.yaw += (qn * clamp(-25 * beta, -3, 3) - 3 * sq * r.yaw + s.dropDir * qn * 6 * stall) * h;
+    r.pitch = clamp(r.pitch, -2, 2);
+    r.roll = clamp(r.roll, -4, 4);
+    r.yaw = clamp(r.yaw, -2, 2);
+    s.quat.multiply(tmpQ.setFromAxisAngle(X, -r.pitch * h));
+    s.quat.multiply(tmpQ.setFromAxisAngle(Y, -r.yaw * h));
+    s.quat.multiply(tmpQ.setFromAxisAngle(Z, r.roll * h)).normalize();
+
+    s.alpha = alpha;
+    s.stall = stall;
+    if (s.pos.y - groundAt(s.pos.x, s.pos.z) < 1.2) s.crashed = true;
+  }
+  s.speed = s.vel.length();
+  s.vy = s.vel.y;
+  let dpsi = Math.atan2(s.vel.x, -s.vel.z) - headingBefore;
+  dpsi = Math.atan2(Math.sin(dpsi), Math.cos(dpsi));
+  s.turnRate = dt > 0 ? dpsi / dt : 0;
   return s;
 }
 

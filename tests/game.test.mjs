@@ -93,3 +93,53 @@ test('throttle: full power speeds up, idle slows down, and it is clamped', () =>
   assert.equal(idle.throttle, 0);
   assert.ok(idle.speed < 70, `idle ${idle.speed}`);
 });
+
+import { setRealistic, aero, ALPHA_CRIT } from '../src/flight.js';
+
+const realistic = (opts) => { const s = createFlight(opts); setRealistic(s, true); return s; };
+
+test('realistic: lift curve stalls past the critical angle', () => {
+  const pre = aero(ALPHA_CRIT - 0.01), post = aero(ALPHA_CRIT + 0.15);
+  assert.ok(pre.cl > 1.3 && pre.stall === 0, JSON.stringify(pre));
+  assert.ok(post.cl < pre.cl * 0.75 && post.stall === 1 && post.cd > pre.cd * 2, JSON.stringify(post));
+});
+
+test('realistic: hands-off cruise roughly holds height and speed', () => {
+  const s = run(realistic({ pos: [0, 1500, 0], heading: 0 }), { pitch: 0, roll: 0 }, 20);
+  assert.ok(Math.abs(s.pos.y - 1500) < 40, `alt ${s.pos.y}`);
+  assert.ok(Math.abs(s.speed - 85) < 6, `speed ${s.speed}`);
+});
+
+test('realistic: holding full back stick stalls and drops a wing', () => {
+  const s = realistic({ pos: [0, 1500, 0], heading: 0 });
+  let maxStall = 0;
+  for (let t = 0; t < 2; t += 1 / 60) { step(s, { pitch: 1, roll: 0 }, 1 / 60, flat); maxStall = Math.max(maxStall, s.stall); }
+  assert.ok(maxStall > 0.3, `stall ${maxStall}`);
+  assert.ok(Math.abs(attitude(s).bank) > 0.5, `bank ${attitude(s).bank}`);
+});
+
+test('realistic: a zero-speed stall is recoverable with stick forward and power', () => {
+  const s = realistic({ pos: [0, 2000, 0], heading: 0, pitch: 80, speed: 30 });
+  run(s, { pitch: 1, roll: 0 }, 6);
+  run(s, { pitch: -0.5, roll: 0, throttle: 1 }, 6);
+  run(s, { pitch: 0.2, roll: 0 }, 10);
+  assert.ok(s.stall < 0.05 && s.speed > 50 && !s.crashed, `stall ${s.stall} speed ${s.speed}`);
+});
+
+test('realistic: banked turn goes right; hard turns bleed speed', () => {
+  const s = realistic({ pos: [0, 1500, 0], heading: 0, bank: 60 });
+  run(s, { pitch: 0.6, roll: 0 }, 6);
+  const h = instruments(s).headingDeg;
+  assert.ok(h > 30 && h < 180, `heading ${h}`);
+  assert.ok(s.speed < 80, `speed ${s.speed}`);
+});
+
+test('switching models keeps the speed', () => {
+  const s = createFlight({ pos: [0, 1500, 0], heading: 0, speed: 70 });
+  setRealistic(s, true);
+  assert.ok(Math.abs(s.vel.length() - 70) < 1e-6);
+  run(s, { pitch: 0, roll: 0 }, 1);
+  const v = s.vel.length();
+  setRealistic(s, false);
+  assert.ok(Math.abs(s.speed - v) < 1e-6 && s.realistic === false);
+});
