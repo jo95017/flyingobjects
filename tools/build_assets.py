@@ -1,0 +1,1199 @@
+"""Blender builder: models, GLB export, sky panorama and dream-loop target renders.
+
+Run after tools/terrain.py and tools/bake-dials.mjs:
+
+    blender -b -P tools/build_assets.py -- [--no-render] [--quick]
+
+Writes assets/models/{plane,balloons,props}.glb, assets/sky.hdr,
+assets/world.json, and (unless --no-render) .dream-loop/target_chase.png and
+.dream-loop/target_cockpit.png.
+
+Blender axes: x east, y north, z up; aeroplane and animals face -Y.
+Three.js axes after glTF export: (x, z, -y).
+"""
+
+import json
+import math
+import os
+import sys
+
+import bmesh
+import bpy
+import numpy as np
+from mathutils import Matrix, Vector
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+RENDER = "--no-render" not in ARGS
+QUICK = "--quick" in ARGS
+
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import terrain as T  # noqa: E402
+
+ASSETS = os.path.join(ROOT, "assets")
+DREAM = os.path.join(ROOT, ".dream-loop")
+RES = (1280, 720)
+
+SUN_AZ, SUN_EL = 215.0, 42.0          # degrees, azimuth clockwise from north
+SUN_STRENGTH = 4.0
+FOG_SIGMA = 1.0 / 5200.0              # fog = 1 - exp(-sigma * distance)
+HORIZON = (0.62, 0.70, 0.80)          # linear sky radiance at the horizon
+ZENITH = (0.10, 0.24, 0.62)
+SKY_SCALE = 0.62
+EYE = (0.0, 0.05, 1.04)               # pilot eye, Blender model space
+COCKPIT_PITCH = -11.0                  # view tilted down so the panel shows
+FOV_CHASE, FOV_COCKPIT = 60.0, 75.0   # vertical, degrees
+BALLOON_SCALE = 1.6
+
+
+# ---------------------------------------------------------------- helpers
+
+def lin(hexstr):
+    c = [int(hexstr[i:i + 2], 16) / 255.0 for i in (1, 3, 5)]
+    return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c)
+
+
+def material(name, color, rough=0.5, metal=0.0, coat=0.0, alpha=1.0, image=None,
+             emit=0.0, double=False, vcol=None):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes["Principled BSDF"]
+    b.inputs["Base Color"].default_value = (*lin(color), 1.0)
+    b.inputs["Roughness"].default_value = rough
+    b.inputs["Metallic"].default_value = metal
+    if coat:
+        b.inputs["Coat Weight"].default_value = coat
+        b.inputs["Coat Roughness"].default_value = 0.05
+    if image:
+        tex = nt.nodes.new("ShaderNodeTexImage")
+        tex.image = bpy.data.images.load(image, check_existing=True)
+        nt.links.new(tex.outputs["Color"], b.inputs["Base Color"])
+        if emit:
+            nt.links.new(tex.outputs["Color"], b.inputs["Emission Color"])
+            b.inputs["Emission Strength"].default_value = emit
+        if alpha < 1.0 or name.startswith("Reticle"):
+            nt.links.new(tex.outputs["Alpha"], b.inputs["Alpha"])
+    elif emit:
+        b.inputs["Emission Color"].default_value = (*lin(color), 1.0)
+        b.inputs["Emission Strength"].default_value = emit
+    if vcol:
+        attr = nt.nodes.new("ShaderNodeVertexColor")
+        attr.layer_name = vcol
+        mix = nt.nodes.new("ShaderNodeMix")
+        mix.data_type = "RGBA"
+        mix.blend_type = "MULTIPLY"
+        mix.inputs["Factor"].default_value = 1.0
+        mix.inputs["A"].default_value = (*lin(color), 1.0)
+        nt.links.new(attr.outputs["Color"], mix.inputs["B"])
+        nt.links.new(mix.outputs["Result"], b.inputs["Base Color"])
+    if alpha < 1.0 and not image:
+        b.inputs["Alpha"].default_value = alpha
+    if alpha < 1.0 or name.startswith("Reticle"):
+        m.surface_render_method = "BLENDED"
+    m.use_backface_culling = not double
+    return m
+
+
+def link(obj, coll=None):
+    (coll or bpy.context.scene.collection).objects.link(obj)
+    return obj
+
+
+def mesh_obj(name, verts, faces, mats, smooth=True, sharp_deg=None, mat_idx=None, uvs=None):
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([tuple(v) for v in verts], [], [tuple(f) for f in faces])
+    me.validate()
+    for m in mats:
+        me.materials.append(m)
+    if mat_idx is not None:
+        me.polygons.foreach_set("material_index", np.asarray(mat_idx, np.int32))
+    if uvs is not None:
+        layer = me.uv_layers.new(name="UVMap")
+        loop_vi = np.zeros(len(me.loops), np.int32)
+        me.loops.foreach_get("vertex_index", loop_vi)
+        layer.data.foreach_set("uv", np.asarray(uvs, np.float32)[loop_vi].ravel())
+    if smooth:
+        me.shade_smooth()
+        if sharp_deg:
+            me.set_sharp_from_angle(angle=math.radians(sharp_deg))
+    me.update()
+    return link(bpy.data.objects.new(name, me))
+
+
+def catmull(points, n):
+    """Sample a Catmull-Rom spline through rows of `points` at n parameter values."""
+    p = np.asarray(points, float)
+    p = np.vstack([2 * p[0] - p[1], p, 2 * p[-1] - p[-2]])
+    out = []
+    segs = len(p) - 3
+    for t in np.linspace(0, segs - 1e-9, n):
+        i = int(t)
+        u = t - i
+        p0, p1, p2, p3 = p[i:i + 4]
+        out.append(0.5 * ((2 * p1) + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u
+                          + (-p0 + 3 * p1 - 3 * p2 + p3) * u ** 3))
+    return np.array(out)
+
+
+def tube(name, pts, radius, mat, sides=8, closed=False):
+    pts = [Vector(p) for p in pts]
+    verts, faces = [], []
+    n = len(pts)
+    for i, p in enumerate(pts):
+        a = pts[(i + 1) % n] if closed else pts[min(i + 1, n - 1)]
+        b = pts[(i - 1) % n] if closed else pts[max(i - 1, 0)]
+        t = (a - b).normalized()
+        nrm = t.orthogonal().normalized()
+        bin_ = t.cross(nrm)
+        for k in range(sides):
+            ang = 2 * math.pi * k / sides
+            verts.append(p + radius * (math.cos(ang) * nrm + math.sin(ang) * bin_))
+    for i in range(n if closed else n - 1):
+        j = (i + 1) % n
+        for k in range(sides):
+            k2 = (k + 1) % sides
+            faces.append((i * sides + k, i * sides + k2, j * sides + k2, j * sides + k))
+    return mesh_obj(name, verts, faces, [mat])
+
+
+def uv_sphere(name, center, scale, mat, seg=24, rings=14):
+    verts, faces = [], []
+    for r in range(rings + 1):
+        th = math.pi * r / rings
+        for s in range(seg):
+            ph = 2 * math.pi * s / seg
+            verts.append((center[0] + scale[0] * math.sin(th) * math.cos(ph),
+                          center[1] + scale[1] * math.sin(th) * math.sin(ph),
+                          center[2] + scale[2] * math.cos(th)))
+    for r in range(rings):
+        for s in range(seg):
+            s2 = (s + 1) % seg
+            faces.append((r * seg + s, (r + 1) * seg + s, (r + 1) * seg + s2, r * seg + s2))
+    return mesh_obj(name, verts, faces, [mat])
+
+
+def disc(name, center, radius, normal, mat, seg=40, up=(0, 0, 1), uv=False):
+    n = Vector(normal).normalized()
+    u_axis = Vector(up).cross(n).normalized()
+    v_axis = n.cross(u_axis)
+    c = Vector(center)
+    verts = [c] + [c + radius * (math.cos(2 * math.pi * k / seg) * u_axis
+                                 + math.sin(2 * math.pi * k / seg) * v_axis) for k in range(seg)]
+    faces = [(0, k + 1, (k + 1) % seg + 1) for k in range(seg)]
+    uvs = None
+    if uv:
+        uvs = [(0.5, 0.5)] + [(0.5 + 0.5 * math.cos(2 * math.pi * k / seg),
+                               0.5 + 0.5 * math.sin(2 * math.pi * k / seg)) for k in range(seg)]
+    return mesh_obj(name, verts, faces, [mat], smooth=False, uvs=uvs)
+
+
+def box(name, center, size, mat):
+    cx, cy, cz = center
+    sx, sy, sz = (s / 2 for s in size)
+    v = [(cx + x * sx, cy + y * sy, cz + z * sz) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
+    f = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    return mesh_obj(name, v, f, [mat], smooth=False)
+
+
+def join(name, objs):
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in objs:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
+    bpy.ops.object.join()
+    objs[0].name = name
+    return objs[0]
+
+
+def parent_all(name, objs):
+    e = link(bpy.data.objects.new(name, None))
+    for o in objs:
+        o.parent = e
+    return e
+
+
+# ---------------------------------------------------------------- aeroplane
+
+FUSE = [  # y, half-width, half-height, centre z
+    (-4.05, 0.40, 0.44, 0.02), (-3.70, 0.52, 0.58, 0.02), (-3.00, 0.58, 0.66, 0.03),
+    (-2.00, 0.60, 0.70, 0.04), (-1.00, 0.60, 0.70, 0.05), (0.00, 0.57, 0.67, 0.07),
+    (1.00, 0.50, 0.60, 0.10), (2.00, 0.40, 0.50, 0.14), (3.00, 0.28, 0.38, 0.20),
+    (3.80, 0.16, 0.26, 0.26), (4.35, 0.04, 0.09, 0.30),
+]
+CK0, CK1 = -0.95, 0.55   # cockpit opening along y
+FUSE_SEG = 32
+
+
+def fuse_rings(n=56):
+    return catmull(FUSE, n)
+
+
+def fuselage(paint, interior):
+    rings = fuse_rings()
+    verts, faces, inner_v, inner_f = [], [], [], []
+    for y, hw, hh, zc in rings:
+        for m in range(FUSE_SEG):
+            th = 2 * math.pi * m / FUSE_SEG
+            verts.append((hw * math.sin(th), y, zc + hh * math.cos(th)))
+    for i in range(len(rings) - 1):
+        for m in range(FUSE_SEG):
+            m2 = (m + 1) % FUSE_SEG
+            th = 2 * math.pi * (m + 0.5) / FUSE_SEG
+            yc = 0.5 * (rings[i][0] + rings[i + 1][0])
+            top = math.cos(th) > math.cos(math.radians(56))
+            if CK0 < yc < CK1 and top:
+                continue
+            faces.append((i * FUSE_SEG + m, i * FUSE_SEG + m2, (i + 1) * FUSE_SEG + m2, (i + 1) * FUSE_SEG + m))
+    faces.append(tuple(range(FUSE_SEG - 1, -1, -1)))                    # nose cap
+    last = (len(rings) - 1) * FUSE_SEG
+    faces.append(tuple(last + m for m in range(FUSE_SEG)))              # tail cap
+    body = mesh_obj("Fuselage", verts, faces, [paint])
+
+    # Cockpit tub: inward-facing shell just inside the opening.
+    sel = [r for r in rings if CK0 - 0.15 < r[0] < CK1 + 0.15]
+    for y, hw, hh, zc in sel:
+        for m in range(FUSE_SEG):
+            th = 2 * math.pi * m / FUSE_SEG
+            inner_v.append((0.96 * hw * math.sin(th), y, zc + 0.96 * hh * math.cos(th)))
+    for i in range(len(sel) - 1):
+        for m in range(FUSE_SEG):
+            m2 = (m + 1) % FUSE_SEG
+            if math.cos(2 * math.pi * (m + 0.5) / FUSE_SEG) > math.cos(math.radians(56)):
+                continue                       # open top, like the fuselage cut-out
+            inner_f.append((i * FUSE_SEG + m, (i + 1) * FUSE_SEG + m, (i + 1) * FUSE_SEG + m2, i * FUSE_SEG + m2))
+    tub = mesh_obj("CockpitTub", inner_v, inner_f, [interior])
+    return body, tub
+
+
+def fuse_at(y):
+    rings = fuse_rings(400)
+    i = int(np.argmin(np.abs(rings[:, 0] - y)))
+    return rings[i]
+
+
+def naca(t, camber=0.02, n=22):
+    xs = (1 - np.cos(np.linspace(0, math.pi, n))) / 2
+    yt = 5 * t * (0.2969 * np.sqrt(xs) - 0.1260 * xs - 0.3516 * xs ** 2 + 0.2843 * xs ** 3 - 0.1036 * xs ** 4)
+    yc = camber * 4 * xs * (1 - xs)
+    upper = list(zip(xs[::-1], (yc + yt)[::-1]))           # TE -> LE
+    lower = list(zip(xs[1:-1], (yc - yt)[1:-1]))           # LE -> TE (exclusive)
+    return upper + lower
+
+
+def surface_z(xc, t, camber=0.02):
+    yt = 5 * t * (0.2969 * math.sqrt(xc) - 0.1260 * xc - 0.3516 * xc ** 2 + 0.2843 * xc ** 3 - 0.1036 * xc ** 4)
+    return camber * 4 * xc * (1 - xc) + yt
+
+
+class Surface:
+    """Elliptical lifting surface: quarter-chord line straight along span."""
+
+    def __init__(self, semi, root_chord, quarter_y, z0, dihedral, t_root, t_tip, camber=0.02):
+        self.semi, self.c0, self.qy, self.z0 = semi, root_chord, quarter_y, z0
+        self.dih = math.tan(math.radians(dihedral))
+        self.t_root, self.t_tip, self.camber = t_root, t_tip, camber
+
+    def chord(self, s):
+        return self.c0 * max(math.sqrt(max(1 - s * s, 0.0)), 0.16)
+
+    def thick(self, s):
+        return self.t_root + (self.t_tip - self.t_root) * abs(s)
+
+    def point(self, s, xc, zf):
+        c = self.chord(s)
+        return (s * self.semi, self.qy - 0.25 * c + xc * c, self.z0 + abs(s) * self.semi * self.dih + zf * c)
+
+    def top(self, s, xc, lift=0.004):
+        x, y, z = self.point(s, xc, surface_z(xc, self.thick(s), self.camber))
+        return (x, y, z + lift)
+
+    def mesh(self, name, mats, tip_mat_from=None, mirror=True, stations=26):
+        t = np.linspace(-1, 1, stations * 2 + 1) if mirror else np.linspace(0, 1, stations + 1)
+        ss = np.sin(t * math.pi / 2) * 0.985
+        verts, faces, midx = [], [], []
+        loop_n = None
+        for s in ss:
+            loop = naca(self.thick(s), self.camber)
+            loop_n = len(loop)
+            verts += [self.point(s, xc, zf) for xc, zf in loop]
+        for i in range(len(ss) - 1):
+            tip = tip_mat_from is not None and abs(0.5 * (ss[i] + ss[i + 1])) > tip_mat_from
+            for k in range(loop_n):
+                k2 = (k + 1) % loop_n
+                a, b = i * loop_n, (i + 1) * loop_n
+                faces.append((a + k, a + k2, b + k2, b + k))
+                midx.append(1 if tip else 0)
+        faces.append(tuple(range(loop_n - 1, -1, -1)))
+        last = (len(ss) - 1) * loop_n
+        faces.append(tuple(last + k for k in range(loop_n)))
+        midx += [1 if tip_mat_from is not None else 0] * 2
+        return mesh_obj(name, verts, faces, mats, sharp_deg=40, mat_idx=midx)
+
+
+WING = Surface(semi=5.1, root_chord=2.3, quarter_y=-1.05, z0=-0.38, dihedral=6, t_root=0.14, t_tip=0.08)
+TAIL = Surface(semi=1.75, root_chord=1.15, quarter_y=3.55, z0=0.26, dihedral=0, t_root=0.10, t_tip=0.07, camber=0.0)
+
+
+def roundel_on_wing(surf, s, xc, radius, layers, name):
+    objs = []
+    c = surf.chord(s)
+    cx, cy, _ = surf.point(s, xc, 0)
+    for li, (r_frac, mat) in enumerate(layers):
+        r = radius * r_frac
+        seg = 36
+        pts = [(cx, cy)] + [(cx + r * math.cos(2 * math.pi * k / seg), cy + r * math.sin(2 * math.pi * k / seg)) for k in range(seg)]
+        verts = []
+        for px, py in pts:
+            ss = px / surf.semi
+            cc = surf.chord(ss)
+            xcc = (py - (surf.qy - 0.25 * cc)) / cc
+            verts.append(surf.top(ss, min(max(xcc, 0.0), 1.0), 0.004 + 0.002 * li))
+        faces = [(0, (k + 1) % seg + 1, k + 1) for k in range(seg)]
+        faces = [(f[0], f[2], f[1]) for f in faces]
+        objs.append(mesh_obj(f"{name}{li}", verts, faces, [mat], smooth=False))
+    return objs
+
+
+def roundel_on_fuselage(y0, z0, radius, layers, name, side):
+    objs = []
+    for li, (r_frac, mat) in enumerate(layers):
+        r = radius * r_frac
+        seg = 36
+        pts = [(y0, z0)] + [(y0 + r * math.cos(2 * math.pi * k / seg), z0 + r * math.sin(2 * math.pi * k / seg)) for k in range(seg)]
+        verts = []
+        for py, pz in pts:
+            _, hw, hh, zc = fuse_at(py)
+            q = max(1 - ((pz - zc) / hh) ** 2, 0.0)
+            verts.append((side * (hw * math.sqrt(q) + 0.004 + 0.002 * li), py, pz))
+        faces = [(0, k + 1, (k + 1) % seg + 1) for k in range(seg)]
+        if side < 0:
+            faces = [(f[0], f[2], f[1]) for f in faces]
+        objs.append(mesh_obj(f"{name}{li}", verts, faces, [mat], smooth=False))
+    return objs
+
+
+def canopy(glass, frame_mat):
+    cy, cz, rx, ry, rz = -0.2, 0.45, 0.46, 1.0, 0.68
+    seg, rings = 32, 16
+    verts, faces = [], []
+    for r in range(rings + 1):
+        th = (math.pi / 2) * r / rings          # 0 = top, pi/2 = base
+        for s in range(seg + 1):
+            ph = math.pi * s / seg              # half ellipse around y from -y to +y
+            verts.append((rx * math.sin(th) * math.sin(ph), cy - ry * math.sin(th) * math.cos(ph) * 1.0,
+                          cz + rz * math.cos(th)))
+    for r in range(rings):
+        for s in range(seg):
+            a, b = r * (seg + 1) + s, (r + 1) * (seg + 1) + s
+            faces.append((a, a + 1, b + 1, b))
+    right = mesh_obj("CanopyR", verts, faces, [glass])
+    left_v = [(-x, y, z) for x, y, z in verts]
+    left = mesh_obj("CanopyL", left_v, [tuple(reversed(f)) for f in faces], [glass])
+    canopy_obj = join("Canopy", [right, left])
+
+    frames = []
+    for yy in (-0.92, 0.22):
+        k = math.sqrt(max(1 - ((yy - cy) / ry) ** 2, 0.0))
+        pts = [(rx * k * math.sin(p), yy, cz + rz * k * math.cos(p)) for p in np.linspace(-math.pi / 2, math.pi / 2, 24)]
+        frames.append(tube(f"Frame{yy}", pts, 0.022, frame_mat, sides=6))
+    return [canopy_obj] + frames
+
+
+def cockpit_panel(m):
+    objs = []
+    objs.append(box("Panel", (0, -0.62, 0.50), (1.0, 0.03, 0.44), m["panel"]))
+    # Coaming: half ellipse loft over the panel top, padded leather.
+    pts_v, pts_f = [], []
+    ys = np.linspace(-1.0, -0.58, 5)
+    seg = 16
+    for y in ys:
+        for k in range(seg + 1):
+            a = math.pi * k / seg
+            pts_v.append((0.5 * math.cos(a), y, 0.70 + 0.07 * math.sin(a)))
+    for i in range(len(ys) - 1):
+        for k in range(seg):
+            a, b = i * (seg + 1) + k, (i + 1) * (seg + 1) + k
+            pts_f.append((a, b, b + 1, a + 1))
+    cap = [len(ys) - 1]
+    pts_f.append(tuple((cap[0]) * (seg + 1) + k for k in range(seg, -1, -1)))
+    objs.append(mesh_obj("Coaming", pts_v, pts_f, [m["leather"]]))
+    roll = [(0.5 * math.cos(math.pi * k / seg), -0.585, 0.70 + 0.07 * math.sin(math.pi * k / seg)) for k in range(seg + 1)]
+    objs.append(tube("CoamingRoll", roll, 0.022, m["leather"], sides=8))
+
+    layout = {"ASI": (-0.2, 0.615), "ATT": (0.0, 0.615), "ALT": (0.2, 0.615),
+              "TRN": (-0.2, 0.44), "HDG": (0.0, 0.44), "VSI": (0.2, 0.44)}
+    for name, (px, pz) in layout.items():
+        # pilot looks along -Y, so pilot's left is +X: mirror X so the image reads correctly
+        d = disc(f"Dial_{name}", (-px, -0.603, pz), 0.08, (0, 1, 0), m[f"dial_{name}"], uv=True, up=(0, 0, 1))
+        objs.append(d)
+        ring = [(-px + 0.087 * math.cos(a), -0.600, pz + 0.087 * math.sin(a)) for a in np.linspace(0, 2 * math.pi, 33)[:-1]]
+        objs.append(tube(f"Bezel_{name}", ring, 0.009, m["bezel"], sides=6, closed=True))
+    for i, x in enumerate((-0.42, -0.36, 0.36, 0.42)):
+        objs.append(box(f"Switch{i}", (x, -0.6, 0.38), (0.025, 0.04, 0.025), m["metal"]))
+        objs.append(box(f"Lever{i}", (x, -0.57, 0.40), (0.008, 0.06, 0.008), m["metal"]))
+    objs.append(disc("ArmButton", (0.39, -0.603, 0.6), 0.022, (0, 1, 0), m["red"]))
+    objs.append(disc("ArmLamp", (-0.39, -0.603, 0.6), 0.016, (0, 1, 0), m["lamp"]))
+
+    # Reflector gunsight on the coaming.
+    objs.append(box("SightBase", (0, -0.8, 0.80), (0.09, 0.16, 0.1), m["frame"]))
+    glass_v = [(-0.075, -0.76, 0.86), (0.075, -0.76, 0.86), (0.075, -0.66, 1.1), (-0.075, -0.66, 1.1)]
+    objs.append(mesh_obj("SightGlass", glass_v, [(0, 1, 2, 3)], [m["sightglass"]], smooth=False))
+    r = 0.045
+    ret_v = [(r, -0.70, EYE[2] - r), (-r, -0.70, EYE[2] - r), (-r, -0.70, EYE[2] + r), (r, -0.70, EYE[2] + r)]
+    objs.append(mesh_obj("Reticle", ret_v, [(0, 1, 2, 3)], [m["reticle"]], smooth=False,
+                         uvs=[(0, 0), (1, 0), (1, 1), (0, 1)]))
+    return objs
+
+
+def aeroplane():
+    m = {
+        "paint": material("Paint", "#c8262c", rough=0.32, coat=0.4),
+        "white": material("PaintWhite", "#f1eee6", rough=0.35, coat=0.4),
+        "yellow": material("PaintYellow", "#f3c22c", rough=0.3, coat=0.4),
+        "navy": material("PaintNavy", "#1f3b7a", rough=0.35, coat=0.3),
+        "interior": material("Interior", "#4a5446", rough=0.7),
+        "glass": material("CanopyGlass", "#cfe4f2", rough=0.05, alpha=0.18, double=True),
+        "frame": material("Frame", "#2b2d2f", rough=0.5, metal=0.3),
+        "metal": material("Metal", "#5a5c60", rough=0.35, metal=0.9),
+        "exhaust": material("Exhaust", "#3a2a22", rough=0.6, metal=0.6),
+        "blur": material("PropBlur", "#2a2a2a", rough=0.6, alpha=0.14, double=True),
+        "panel": material("PanelPaint", "#22251f", rough=0.6),
+        "leather": material("Leather", "#2a1f17", rough=0.75),
+        "bezel": material("Bezel", "#111111", rough=0.3, metal=0.6),
+        "red": material("Red", "#d81e1e", rough=0.4),
+        "lamp": material("Lamp", "#35ff6a", emit=2.0),
+        "sightglass": material("SightGlass", "#a8d8c8", rough=0.02, alpha=0.12, double=True),
+        "reticle": material("Reticle", "#000000", image=os.path.join(ASSETS, "dials", "reticle.png"),
+                            emit=3.0, double=True),
+    }
+    for name in ("ASI", "ATT", "ALT", "HDG", "VSI", "TRN"):
+        m[f"dial_{name}"] = material(f"Dial_{name}", "#ffffff", rough=0.25,
+                                     image=os.path.join(ASSETS, "dials", f"{name}.png"), emit=0.35)
+
+    parts = []
+    body, tub = fuselage(m["paint"], m["interior"])
+    parts += [body, tub]
+    parts.append(WING.mesh("Wing", [m["paint"], m["white"]], tip_mat_from=0.86))
+    parts.append(TAIL.mesh("Tailplane", [m["paint"], m["white"]], tip_mat_from=0.8))
+    fin = Surface(semi=1.55, root_chord=1.25, quarter_y=3.6, z0=0.0, dihedral=0, t_root=0.10, t_tip=0.07, camber=0.0)
+    fin_obj = fin.mesh("Fin", [m["white"]], mirror=False)
+    fin_obj.data.transform(Matrix.Rotation(math.radians(-90), 4, "Y"))
+    fin_obj.data.transform(Matrix.Translation((0, 0, 0.28)))
+    parts.append(fin_obj)
+
+    # White fuselage band near the tail.
+    band_v, band_f = [], []
+    rings = [r for r in fuse_rings(400) if 2.25 < r[0] < 2.6]
+    for y, hw, hh, zc in rings:
+        for k in range(FUSE_SEG):
+            th = 2 * math.pi * k / FUSE_SEG
+            band_v.append((1.012 * hw * math.sin(th), y, zc + 1.012 * hh * math.cos(th)))
+    for i in range(len(rings) - 1):
+        for k in range(FUSE_SEG):
+            k2 = (k + 1) % FUSE_SEG
+            band_f.append((i * FUSE_SEG + k, i * FUSE_SEG + k2, (i + 1) * FUSE_SEG + k2, (i + 1) * FUSE_SEG + k))
+    parts.append(mesh_obj("Band", band_v, band_f, [m["white"]]))
+
+    # Spinner and propeller disc.
+    sp_v, sp_f = [], []
+    n_r, seg = 12, 24
+    for i in range(n_r + 1):
+        t = i / n_r
+        r = 0.40 * math.sqrt(max(1 - t ** 1.6, 0.0))
+        for k in range(seg):
+            a = 2 * math.pi * k / seg
+            sp_v.append((r * math.cos(a), -4.02 - 0.72 * t, 0.02 + r * math.sin(a)))
+    for i in range(n_r):
+        for k in range(seg):
+            k2 = (k + 1) % seg
+            sp_f.append((i * seg + k, i * seg + k2, (i + 1) * seg + k2, (i + 1) * seg + k))
+    parts.append(mesh_obj("Spinner", sp_v, sp_f, [m["yellow"]]))
+    parts.append(disc("PropBlur", (0, -4.25, 0.02), 1.45, (0, -1, 0), m["blur"], seg=48))
+
+    # Exhaust stubs, wing guns, pitot.
+    for side in (-1, 1):
+        for i in range(6):
+            y = -3.55 + i * 0.2
+            _, hw, hh, zc = fuse_at(y)
+            parts.append(box(f"Exhaust{side}{i}", (side * (hw * 0.93), y, zc + 0.22), (0.12, 0.09, 0.07), m["exhaust"]))
+        for s_gun in (0.36, 0.44):
+            x, y, z = WING.point(side * s_gun, 0.0, 0.0)
+            parts.append(tube(f"Gun{side}{s_gun}", [(x, y + 0.2, z), (x, y - 0.3, z)], 0.035, m["metal"], sides=8))
+    x, y, z = WING.point(0.7, 0.0, 0.0)
+    parts.append(tube("Pitot", [(x, y + 0.2, z - 0.05), (x, y - 0.45, z - 0.05)], 0.012, m["metal"], sides=6))
+    parts.append(uv_sphere("ChinScoop", (0, -2.3, -0.62), (0.28, 0.9, 0.2), m["paint"]))
+    parts.append(uv_sphere("Radiator", (-1.5, -0.5, -0.62), (0.32, 0.8, 0.14), m["paint"]))
+
+    layers = [(1.0, m["yellow"]), (0.8, m["navy"]), (0.32, m["white"])]
+    for side in (-1, 1):
+        parts += roundel_on_wing(WING, side * 0.66, 0.42, 0.46, layers, f"RoundelW{side}")
+        parts += roundel_on_fuselage(1.35, 0.15, 0.32, layers, f"RoundelF{side}", side)
+
+    parts += canopy(m["glass"], m["frame"])
+    parts += cockpit_panel(m)
+    return parent_all("Aeroplane", parts), m
+
+
+# ---------------------------------------------------------------- balloons
+
+ANIMALS = {
+    "Pig": {
+        "color": "#ff8fb4",
+        "balls": [("E", (0, 0, 0), 4.2, (1.0, 1.35, 0.95)), ("B", (0, -3.7, 1.1), 3.4, None),
+                  ("E", (1.25, -3.6, 3.4), 1.3, (0.55, 0.3, 1.0)), ("E", (-1.25, -3.6, 3.4), 1.3, (0.55, 0.3, 1.0)),
+                  ("B", (1.5, -1.6, -2.4), 1.4, None), ("B", (-1.5, -1.6, -2.4), 1.4, None),
+                  ("B", (1.5, 1.8, -2.4), 1.4, None), ("B", (-1.5, 1.8, -2.4), 1.4, None),
+                  ("B", (0, 4.3, 0.9), 0.9, None), ("B", (0.35, 4.8, 1.5), 0.7, None)],
+        "extras": [("Snout", "#f06a96", (0, -3.7, 0.7), (0, -1, 0), (0.85, 0.45, 0.7)),
+                   ("NostrilL", "#8a2a48", (0.3, -3.7, 0.75), (0.12, -1, 0), (0.14, 0.08, 0.2)),
+                   ("NostrilR", "#8a2a48", (-0.3, -3.7, 0.75), (-0.12, -1, 0), (0.14, 0.08, 0.2))],
+        "eyes": [((0, -3.7, 1.1), (0.45, -0.8, 0.45)), ((0, -3.7, 1.1), (-0.45, -0.8, 0.45))],
+    },
+    "Elephant": {
+        "color": "#86b9ec",
+        "balls": [("E", (0, 0.3, 0), 4.6, (1.0, 1.3, 0.95)), ("B", (0, -3.6, 1.5), 3.6, None),
+                  ("B", (0, -5.6, 0.6), 1.4, None), ("B", (0, -6.1, -0.4), 1.3, None),
+                  ("B", (0, -6.5, -1.4), 1.2, None), ("B", (0, -7.0, -2.0), 1.1, None),
+                  ("B", (0, -7.5, -1.8), 1.0, None),
+                  ("B", (1.7, -1.4, -2.6), 1.7, None), ("B", (-1.7, -1.4, -2.6), 1.7, None),
+                  ("B", (1.7, 2.2, -2.6), 1.7, None), ("B", (-1.7, 2.2, -2.6), 1.7, None),
+                  ("B", (0, 4.6, 0.2), 0.7, None)],
+        "extras": [("EarL", "#6fa3db", (2.0, -3.2, 1.8), None, (0.25, 1.5, 1.7)),
+                   ("EarR", "#6fa3db", (-2.0, -3.2, 1.8), None, (0.25, 1.5, 1.7))],
+        "eyes": [((0, -3.6, 1.5), (0.5, -0.75, 0.45)), ((0, -3.6, 1.5), (-0.5, -0.75, 0.45))],
+    },
+    "Duck": {
+        "color": "#ffd23a",
+        "balls": [("E", (0, 0, 0), 4.4, (1.0, 1.3, 0.8)), ("B", (0, -2.7, 2.9), 3.2, None),
+                  ("B", (0, 3.4, 1.0), 1.7, None),
+                  ("E", (2.0, 0.4, 0.6), 2.4, (0.4, 1.0, 0.6)), ("E", (-2.0, 0.4, 0.6), 2.4, (0.4, 1.0, 0.6))],
+        "extras": [("Beak", "#ff8a1c", (0, -2.7, 2.6), (0, -1, -0.05), (0.95, 1.0, 0.33))],
+        "eyes": [((0, -2.7, 2.9), (0.45, -0.8, 0.4)), ((0, -2.7, 2.9), (-0.45, -0.8, 0.4))],
+    },
+    "Cat": {
+        "color": "#ff9b3d",
+        "balls": [("E", (0, 0, 0), 4.0, (1.0, 1.4, 0.9)), ("B", (0, -3.5, 1.7), 3.4, None),
+                  ("E", (1.1, -3.4, 3.6), 1.4, (0.5, 0.35, 1.0)), ("E", (-1.1, -3.4, 3.6), 1.4, (0.5, 0.35, 1.0)),
+                  ("B", (1.4, -1.6, -2.3), 1.3, None), ("B", (-1.4, -1.6, -2.3), 1.3, None),
+                  ("B", (1.4, 1.9, -2.3), 1.3, None), ("B", (-1.4, 1.9, -2.3), 1.3, None),
+                  ("B", (0, 3.8, 0.6), 1.1, None), ("B", (0, 4.6, 1.6), 1.0, None),
+                  ("B", (0, 4.8, 2.8), 1.0, None), ("B", (0, 4.4, 3.8), 1.0, None)],
+        "extras": [("Nose", "#ff5c8a", (0, -3.5, 1.4), (0, -1, 0), (0.28, 0.2, 0.2)),
+                   ("Muzzle", "#ffe3c4", (0, -3.5, 1.1), (0, -1, -0.15), (0.75, 0.4, 0.5))],
+        "eyes": [((0, -3.5, 1.7), (0.42, -0.8, 0.42)), ((0, -3.5, 1.7), (-0.42, -0.8, 0.42))],
+    },
+    "Bear": {
+        "color": "#b97b4a",
+        "balls": [("E", (0, 0, 0), 4.4, (1.0, 1.1, 1.1)), ("B", (0, -2.9, 2.4), 3.4, None),
+                  ("B", (1.5, -2.9, 4.1), 1.3, None), ("B", (-1.5, -2.9, 4.1), 1.3, None),
+                  ("B", (1.6, -1.4, -2.6), 1.5, None), ("B", (-1.6, -1.4, -2.6), 1.5, None),
+                  ("B", (1.6, 1.4, -2.6), 1.5, None), ("B", (-1.6, 1.4, -2.6), 1.5, None)],
+        "extras": [("Muzzle", "#e9c79b", (0, -2.9, 2.0), (0, -1, -0.1), (0.8, 0.55, 0.6)),
+                   ("Nose", "#2a1a12", (0, -2.9, 2.25), (0, -1, 0.02), (0.3, 0.2, 0.22)),
+                   ("Belly", "#e9c79b", (0, 0, 0), (0, -1, -0.3), (1.6, 0.4, 1.7))],
+        "eyes": [((0, -2.9, 2.4), (0.42, -0.78, 0.48)), ((0, -2.9, 2.4), (-0.42, -0.78, 0.48))],
+    },
+    "Frog": {
+        "color": "#68cf45",
+        "balls": [("E", (0, 0, 0), 4.4, (1.2, 1.15, 0.7)), ("B", (1.3, -2.2, 1.7), 1.6, None),
+                  ("B", (-1.3, -2.2, 1.7), 1.6, None),
+                  ("E", (2.6, 1.2, -1.2), 1.9, (0.7, 1.2, 0.5)), ("E", (-2.6, 1.2, -1.2), 1.9, (0.7, 1.2, 0.5)),
+                  ("B", (1.6, -2.0, -1.6), 1.2, None), ("B", (-1.6, -2.0, -1.6), 1.2, None)],
+        "extras": [("Belly", "#d9f2a2", (0, 0, -0.6), (0, -1, -0.4), (1.9, 0.5, 1.0))],
+        "eyes": [((1.3, -2.2, 1.7), (0.2, -0.75, 0.6)), ((-1.3, -2.2, 1.7), (-0.2, -0.75, 0.6))],
+    },
+    "Bunny": {
+        "color": "#e6d6ff",
+        "balls": [("E", (0, 0, 0), 3.9, (1.0, 1.2, 1.0)), ("B", (0, -2.8, 2.1), 3.2, None),
+                  ("E", (0.75, -2.6, 4.9), 2.6, (0.32, 0.24, 1.0)), ("E", (-0.75, -2.6, 4.9), 2.6, (0.32, 0.24, 1.0)),
+                  ("B", (1.3, -1.4, -2.2), 1.3, None), ("B", (-1.3, -1.4, -2.2), 1.3, None),
+                  ("E", (1.4, 1.4, -2.2), 1.6, (0.8, 1.2, 0.6)), ("E", (-1.4, 1.4, -2.2), 1.6, (0.8, 1.2, 0.6))],
+        "extras": [("Tail", "#ffffff", (0, 2.9, 0.4), (0, 1, 0), (0.9, 0.9, 0.9)),
+                   ("Nose", "#ff7fae", (0, -2.8, 1.9), (0, -1, 0), (0.25, 0.18, 0.2))],
+        "eyes": [((0, -2.8, 2.1), (0.42, -0.8, 0.42)), ((0, -2.8, 2.1), (-0.42, -0.8, 0.42))],
+    },
+}
+
+
+def to_mesh(obj, target_faces):
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.convert(target="MESH")
+    mesh_o = bpy.context.view_layer.objects.active
+    n = len(mesh_o.data.polygons)
+    if n > target_faces:
+        dec = mesh_o.modifiers.new("Decimate", "DECIMATE")
+        dec.ratio = target_faces / n
+        bpy.ops.object.modifier_apply(modifier=dec.name)
+    mesh_o.data.shade_smooth()
+    return mesh_o
+
+
+def surface_hit(obj, origin, direction):
+    """World-space surface point and normal along a ray from inside the object."""
+    o, d = Vector(origin), Vector(direction).normalized()
+    far = o + d * 30.0
+    ok, loc, nrm, _ = obj.ray_cast(far, -d)       # from outside back towards the origin
+    if not ok:
+        raise RuntimeError(f"no surface hit on {obj.name} from {origin} dir {direction}")
+    return loc, nrm
+
+
+def balloon(name, spec, m_shared):
+    mb = bpy.data.metaballs.new(f"MB{name}")
+    mb.resolution = 0.22
+    mb.render_resolution = 0.22
+    mb_obj = link(bpy.data.objects.new(f"MB{name}", mb))
+    spheres = []
+    for kind, co, r, size in spec["balls"]:
+        el = mb.elements.new(type="ELLIPSOID" if kind == "E" else "BALL")
+        el.co = co
+        el.radius = r
+        if size:
+            el.size_x, el.size_y, el.size_z = size
+        reach = 0.62 * r * (max(size) if size else 1.0)
+        spheres.append([co[0], co[1], co[2], reach])
+    body_mat = material(f"Latex_{name}", spec["color"], rough=0.22, coat=0.7)
+    body = to_mesh(mb_obj, 5000)
+    body.name = f"{name}Body"
+    body.data.materials.clear()
+    body.data.materials.append(body_mat)
+    bpy.context.view_layer.update()
+
+    parts = [body]
+    for ename, col, co, direction, scale in spec["extras"]:
+        mat = material(f"Latex_{name}_{ename}", col, rough=0.25, coat=0.6)
+        centre = Vector(co)
+        if direction is not None:
+            loc, nrm = surface_hit(body, co, direction)
+            centre = loc - nrm * (0.25 * min(scale))
+        parts.append(uv_sphere(f"{name}{ename}", centre, scale, mat, seg=20, rings=12))
+    for i, (co, direction) in enumerate(spec["eyes"]):
+        loc, nrm = surface_hit(body, co, direction)
+        parts.append(uv_sphere(f"{name}EyeWhite{i}", loc + nrm * 0.05, (0.62, 0.62, 0.62), m_shared["eyewhite"], seg=16, rings=10))
+        pupil = loc + nrm * 0.42
+        parts.append(uv_sphere(f"{name}Pupil{i}", pupil, (0.34, 0.34, 0.34), m_shared["pupil"], seg=14, rings=8))
+        parts.append(uv_sphere(f"{name}Glint{i}", pupil + nrm * 0.26 + Vector((0, 0, 0.12)), (0.09, 0.09, 0.09),
+                               m_shared["eyewhite"], seg=8, rings=6))
+    low = min(v.co.z for v in body.data.vertices)
+    parts.append(uv_sphere(f"{name}Knot", (0, 0.4, low - 0.15), (0.35, 0.35, 0.45), body_mat, seg=12, rings=8))
+    string = [(0.25 * math.sin(t * 2.2), 0.4 + 0.2 * math.cos(t * 1.7), low - 0.4 - 7.0 * t) for t in np.linspace(0, 1, 16)]
+    parts.append(tube(f"{name}String", string, 0.04, m_shared["string"], sides=5))
+    for p in parts:
+        p.data.transform(Matrix.Scale(BALLOON_SCALE, 4))
+    spheres = [[v * BALLOON_SCALE for v in sph] for sph in spheres]
+    return parent_all(f"Balloon_{name}", parts), spheres
+
+
+# ---------------------------------------------------------------- props
+
+def conifer(m):
+    parts = [tube("ConiferTrunk", [(0, 0, -0.5), (0, 0, 3.2)], 0.35, m["bark"], sides=6)]
+    for i, (z0, h, r) in enumerate([(2.0, 6.5, 3.3), (5.0, 6.0, 2.6), (8.0, 6.0, 1.8)]):
+        seg = 9
+        v = [(r * math.cos(2 * math.pi * k / seg + i), r * math.sin(2 * math.pi * k / seg + i), z0) for k in range(seg)]
+        v.append((0, 0, z0 + h))
+        v.append((0, 0, z0 + 0.6))
+        f = [(k, (k + 1) % seg, seg) for k in range(seg)] + [((k + 1) % seg, k, seg + 1) for k in range(seg)]
+        parts.append(mesh_obj(f"ConiferCone{i}", v, f, [m["needles"]], sharp_deg=50))
+    return join("Conifer", parts)
+
+
+def broadleaf(m):
+    rng = np.random.default_rng(4)
+    parts = [tube("BroadTrunk", [(0, 0, -0.5), (0, 0, 4.5)], 0.42, m["bark"], sides=6)]
+    for i, (c, r) in enumerate([((0, 0, 7.6), 4.4), ((1.6, 0.8, 6.4), 3.0), ((-1.4, -1.0, 6.8), 3.1)]):
+        bm = bmesh.new()
+        bmesh.ops.create_icosphere(bm, subdivisions=2, radius=r)
+        for v in bm.verts:
+            v.co *= 1 + rng.uniform(-0.12, 0.12)
+            v.co.z *= 0.85
+            v.co += Vector(c)
+        me = bpy.data.meshes.new(f"Crown{i}")
+        bm.to_mesh(me)
+        bm.free()
+        me.materials.append(m["leaves"])
+        me.shade_smooth()
+        parts.append(link(bpy.data.objects.new(f"Crown{i}", me)))
+    return join("Broadleaf", parts)
+
+
+def house(m):
+    walls = box("HouseWalls", (0, 0, 2.0), (6.0, 9.0, 5.0), m["walls"])
+    v = [(-3.6, -4.9, 4.4), (3.6, -4.9, 4.4), (0, -4.9, 7.2), (-3.6, 4.9, 4.4), (3.6, 4.9, 4.4), (0, 4.9, 7.2)]
+    f = [(0, 2, 5, 3), (2, 1, 4, 5), (0, 1, 2), (3, 5, 4), (0, 3, 4, 1)]
+    roof = mesh_obj("HouseRoof", v, f, [m["roof"]], smooth=False)
+    gable_v = [(-3.0, -4.5, 4.5), (3.0, -4.5, 4.5), (0, -4.5, 6.6), (-3.0, 4.5, 4.5), (3.0, 4.5, 4.5), (0, 4.5, 6.6)]
+    gables = mesh_obj("HouseGables", gable_v, [(0, 1, 2), (3, 5, 4)], [m["walls"]], smooth=False)
+    chimney = box("HouseChimney", (1.6, 2.5, 6.9), (0.7, 0.7, 2.0), m["brick"])
+    return join("House", [walls, roof, gables, chimney])
+
+
+# ---------------------------------------------------------------- poses
+
+C = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], float)   # Blender -> three
+
+
+def plane_basis(heading, pitch, bank):
+    """Three.js-space forward, up, right for heading/pitch/bank in degrees."""
+    ps, th, ph = (math.radians(a) for a in (heading, pitch, bank))
+    f = np.array([math.sin(ps) * math.cos(th), math.sin(th), -math.cos(ps) * math.cos(th)])
+    u0 = np.array([-math.sin(ps) * math.sin(th), math.cos(th), math.cos(ps) * math.sin(th)])
+    r0 = np.cross(f, u0)
+    u = u0 * math.cos(ph) + r0 * math.sin(ph)
+    r = r0 * math.cos(ph) - u0 * math.sin(ph)
+    return f, u, r
+
+
+def three_pos(p):
+    return np.array([p[0], p[2], -p[1]], float)
+
+
+def look_matrix(eye, target, up=(0, 1, 0)):
+    z = eye - target
+    z /= np.linalg.norm(z)
+    x = np.cross(up, z)
+    x /= np.linalg.norm(x)
+    y = np.cross(z, x)
+    return np.column_stack([x, y, z])
+
+
+def camera_pose(view, pose):
+    """Mirror of src/views.js for the two target views. Returns (rotation, position) in three space."""
+    P = three_pos(pose["pos"])
+    f, u, r = plane_basis(pose["heading"], pose["pitch"], pose["bank"])
+    if view == "chase":
+        ff = np.array([f[0], 0.0, f[2]])
+        ff /= np.linalg.norm(ff)
+        eye = P - ff * 20.0 + np.array([0, 5.0, 0])
+        target = P + ff * 30.0 + np.array([0, 1.0, 0])
+        return look_matrix(eye, target), eye
+    if view == "cockpit":
+        Rp = np.column_stack([-r, u, f])                 # local x = left, y = up, z = forward
+        eye_local = C @ np.array(EYE)
+        eye = P + Rp @ eye_local
+        pitch = math.radians(COCKPIT_PITCH)
+        # camera looks along local +Z of the aeroplane, tilted down
+        back = -(f * math.cos(pitch) + u * math.sin(pitch))
+        up = u * math.cos(pitch) - f * math.sin(pitch)
+        right = np.cross(up, back)
+        return np.column_stack([right, up, back]), eye
+    raise ValueError(view)
+
+
+def to_blender_object(R_three, p_three, is_camera):
+    Ci = C.T
+    R = Ci @ R_three if is_camera else Ci @ R_three @ C
+    M = Matrix(((R[0, 0], R[0, 1], R[0, 2], 0), (R[1, 0], R[1, 1], R[1, 2], 0),
+                (R[2, 0], R[2, 1], R[2, 2], 0), (0, 0, 0, 1)))
+    M.translation = Vector(Ci @ p_three)
+    return M
+
+
+def plane_rotation(pose):
+    f, u, r = plane_basis(pose["heading"], pose["pitch"], pose["bank"])
+    return np.column_stack([-r, u, f])
+
+
+# ---------------------------------------------------------------- scene
+
+def terrain_objects(mat):
+    h = np.fromfile(os.path.join(ASSETS, "terrain", "height.bin"), np.float32).reshape(T.HN, T.HN)
+    n = T.HN
+    xs = np.linspace(-T.WORLD / 2, T.WORLD / 2, n)
+    X, Y = np.meshgrid(xs, xs)
+    verts = np.column_stack([X.ravel(), Y.ravel(), h.ravel()])
+    i, j = np.meshgrid(np.arange(n - 1), np.arange(n - 1))
+    a = (j * n + i).ravel()
+    faces = np.column_stack([a, a + 1, a + n + 1, a + n])
+    me = bpy.data.meshes.new("Terrain")
+    me.vertices.add(len(verts))
+    me.vertices.foreach_set("co", verts.astype(np.float32).ravel())
+    me.loops.add(faces.size)
+    me.loops.foreach_set("vertex_index", faces.astype(np.int32).ravel())
+    me.polygons.add(len(faces))
+    me.polygons.foreach_set("loop_start", (np.arange(len(faces)) * 4).astype(np.int32))
+    uv = np.column_stack([(X.ravel() + T.WORLD / 2) / T.WORLD, (Y.ravel() + T.WORLD / 2) / T.WORLD])
+    layer = me.uv_layers.new(name="UVMap")
+    layer.data.foreach_set("uv", uv[faces.ravel()].astype(np.float32).ravel())
+    me.update()
+    me.validate()
+    me.shade_smooth()
+    me.materials.append(mat)
+    objs = []
+    for ta in (-1, 0, 1):
+        for tb in (-1, 0, 1):
+            o = link(bpy.data.objects.new(f"Terrain{ta}{tb}", me))
+            o.location = (ta * T.WORLD, tb * T.WORLD, 0)
+            o.scale = (-1 if ta else 1, -1 if tb else 1, 1)
+            objs.append(o)
+    return objs
+
+
+def terrain_material():
+    m = bpy.data.materials.new("Terrain")
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes["Principled BSDF"]
+    b.inputs["Roughness"].default_value = 0.95
+    col = nt.nodes.new("ShaderNodeTexImage")
+    col.image = bpy.data.images.load(os.path.join(ASSETS, "terrain", "color.png"))
+    col.extension = "MIRROR"
+    det = nt.nodes.new("ShaderNodeTexImage")
+    det.image = bpy.data.images.load(os.path.join(ASSETS, "terrain", "detail.png"))
+    det.image.colorspace_settings.name = "Non-Color"
+    uv = nt.nodes.new("ShaderNodeUVMap")
+    scale = nt.nodes.new("ShaderNodeVectorMath")
+    scale.operation = "SCALE"
+    scale.inputs["Scale"].default_value = T.WORLD / 64.0
+    nt.links.new(uv.outputs["UV"], scale.inputs[0])
+    nt.links.new(scale.outputs["Vector"], det.inputs["Vector"])
+    # base * (0.7 + 0.6 * detail), identical to the game shader
+    mul = nt.nodes.new("ShaderNodeMath")
+    mul.operation = "MULTIPLY_ADD"
+    mul.inputs[1].default_value = 0.6
+    mul.inputs[2].default_value = 0.7
+    nt.links.new(det.outputs["Color"], mul.inputs[0])
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    mix.blend_type = "MULTIPLY"
+    mix.inputs["Factor"].default_value = 1.0
+    nt.links.new(col.outputs["Color"], mix.inputs["A"])
+    nt.links.new(mul.outputs["Value"], mix.inputs["B"])
+    nt.links.new(mix.outputs["Result"], b.inputs["Base Color"])
+    return m
+
+
+def scatter_mesh(name, proto, rows, tint_material_names):
+    """Merge many transformed copies of a prototype mesh, with a per-copy tint colour attribute."""
+    me0 = proto.data
+    me0.calc_loop_triangles()
+    v0 = np.zeros(len(me0.vertices) * 3, np.float32)
+    me0.vertices.foreach_get("co", v0)
+    v0 = v0.reshape(-1, 3)
+    tris = np.zeros(len(me0.loop_triangles) * 3, np.int32)
+    me0.loop_triangles.foreach_get("vertices", tris)
+    tris = tris.reshape(-1, 3)
+    tmat = np.zeros(len(me0.loop_triangles), np.int32)
+    me0.loop_triangles.foreach_get("material_index", tmat)
+    n = len(rows)
+    x, y, z, s, rot = rows[:, 0], rows[:, 1], rows[:, 2], rows[:, 3], rows[:, 4]
+    c, sn = np.cos(rot), np.sin(rot)
+    vx = v0[None, :, 0] * c[:, None] - v0[None, :, 1] * sn[:, None]
+    vy = v0[None, :, 0] * sn[:, None] + v0[None, :, 1] * c[:, None]
+    verts = np.stack([vx * s[:, None] + x[:, None], vy * s[:, None] + y[:, None],
+                      v0[None, :, 2] * s[:, None] + z[:, None]], -1).reshape(-1, 3)
+    faces = (tris[None] + (np.arange(n) * len(v0))[:, None, None]).reshape(-1, 3)
+    me = bpy.data.meshes.new(name)
+    me.vertices.add(len(verts))
+    me.vertices.foreach_set("co", verts.astype(np.float32).ravel())
+    me.loops.add(faces.size)
+    me.loops.foreach_set("vertex_index", faces.astype(np.int32).ravel())
+    me.polygons.add(len(faces))
+    me.polygons.foreach_set("loop_start", (np.arange(len(faces)) * 3).astype(np.int32))
+    me.update()
+    for mat in me0.materials:
+        me.materials.append(mat)
+    me.polygons.foreach_set("material_index", np.tile(tmat, n))
+    tint = np.repeat(rows[:, 5:8], len(v0), axis=0)
+    attr = me.color_attributes.new("tint", "FLOAT_COLOR", "POINT")
+    attr.data.foreach_set("color", np.column_stack([tint, np.ones(len(tint))]).astype(np.float32).ravel())
+    me.shade_smooth()
+    me.validate()
+    return link(bpy.data.objects.new(name, me))
+
+
+def sky_world():
+    w = bpy.data.worlds.new("Sky")
+    bpy.context.scene.world = w
+    w.use_nodes = True
+    nt = w.node_tree
+    nodes, links = nt.nodes, nt.links
+    for nd in list(nodes):
+        nodes.remove(nd)
+
+    def node(kind, **props):
+        nd = nodes.new(kind)
+        for k, v in props.items():
+            setattr(nd, k, v)
+        return nd
+
+    def math_node(op, a=None, b=None, va=None, vb=None):
+        nd = node("ShaderNodeMath", operation=op)
+        if a is not None:
+            links.new(a, nd.inputs[0])
+        elif va is not None:
+            nd.inputs[0].default_value = va
+        if b is not None:
+            links.new(b, nd.inputs[1])
+        elif vb is not None:
+            nd.inputs[1].default_value = vb
+        return nd.outputs[0]
+
+    def mix_rgb(fac, a, b, blend="MIX"):
+        nd = node("ShaderNodeMix", data_type="RGBA", blend_type=blend)
+        if isinstance(fac, float):
+            nd.inputs["Factor"].default_value = fac
+        else:
+            links.new(fac, nd.inputs["Factor"])
+        for sock, val in (("A", a), ("B", b)):
+            if isinstance(val, tuple):
+                nd.inputs[sock].default_value = (*val, 1.0)
+            else:
+                links.new(val, nd.inputs[sock])
+        return nd.outputs["Result"]
+
+    tc = node("ShaderNodeTexCoord")
+    sep = node("ShaderNodeSeparateXYZ")
+    links.new(tc.outputs["Generated"], sep.inputs[0])
+    dz = sep.outputs["Z"]
+    up = math_node("POWER", math_node("MAXIMUM", dz, vb=0.0), vb=0.42)
+    sky = mix_rgb(up, tuple(c * SKY_SCALE for c in HORIZON), tuple(c * SKY_SCALE for c in ZENITH))
+    below = math_node("MINIMUM", math_node("MULTIPLY", math_node("MAXIMUM", math_node("MULTIPLY", dz, vb=-1.0), vb=0.0), vb=6.0), vb=1.0)
+    sky = mix_rgb(below, sky, tuple(c * SKY_SCALE * 0.82 for c in HORIZON))
+
+    # Warm glow around the sun.
+    sun = sun_dir_blender()
+    dot = node("ShaderNodeVectorMath", operation="DOT_PRODUCT")
+    links.new(tc.outputs["Generated"], dot.inputs[0])
+    dot.inputs[1].default_value = sun
+    glow = math_node("POWER", math_node("MAXIMUM", dot.outputs["Value"], vb=0.0), vb=24.0)
+    glow_col = mix_rgb(1.0, (0, 0, 0), (1.0, 0.85, 0.6))
+    glow_add = node("ShaderNodeMix", data_type="RGBA", blend_type="ADD")
+    links.new(glow, glow_add.inputs["Factor"])
+    links.new(sky, glow_add.inputs["A"])
+    links.new(glow_col, glow_add.inputs["B"])
+    sky = glow_add.outputs["Result"]
+
+    # Fair-weather cumulus on a plane 2.5 units above the viewer.
+    inv = math_node("DIVIDE", va=1.0, b=math_node("MAXIMUM", dz, vb=0.02))
+    px = math_node("MULTIPLY", sep.outputs["X"], inv)
+    py = math_node("MULTIPLY", sep.outputs["Y"], inv)
+    comb = node("ShaderNodeCombineXYZ")
+    links.new(px, comb.inputs["X"])
+    links.new(py, comb.inputs["Y"])
+    noise = node("ShaderNodeTexNoise", noise_dimensions="3D")
+    noise.inputs["Scale"].default_value = 0.55
+    noise.inputs["Detail"].default_value = 7.0
+    noise.inputs["Roughness"].default_value = 0.58
+    links.new(comb.outputs["Vector"], noise.inputs["Vector"])
+    ramp = node("ShaderNodeValToRGB")
+    ramp.color_ramp.elements[0].position = 0.56
+    ramp.color_ramp.elements[1].position = 0.72
+    links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
+    fade = math_node("MULTIPLY", ramp.outputs["Color"],
+                     math_node("MINIMUM", math_node("MULTIPLY", math_node("SUBTRACT", dz, vb=0.03), vb=5.0), vb=1.0))
+    fade = math_node("MAXIMUM", fade, vb=0.0)
+    shade = mix_rgb(noise.outputs["Fac"], (0.78, 0.80, 0.86), (1.25, 1.22, 1.18))
+    cloud = mix_rgb(1.0, (0, 0, 0), shade)
+    cloud_scaled = node("ShaderNodeMix", data_type="RGBA", blend_type="MULTIPLY")
+    cloud_scaled.inputs["Factor"].default_value = 1.0
+    links.new(cloud, cloud_scaled.inputs["A"])
+    cloud_scaled.inputs["B"].default_value = (SKY_SCALE * 1.15,) * 3 + (1.0,)
+    sky = mix_rgb(fade, sky, cloud_scaled.outputs["Result"])
+
+    bg = node("ShaderNodeBackground")
+    links.new(sky, bg.inputs["Color"])
+    out = node("ShaderNodeOutputWorld")
+    links.new(bg.outputs["Background"], out.inputs["Surface"])
+    return w
+
+
+def sun_dir_blender():
+    az, el = math.radians(SUN_AZ), math.radians(SUN_EL)
+    return (math.sin(az) * math.cos(el), math.cos(az) * math.cos(el), math.sin(el))
+
+
+def add_fog(mat):
+    """Mix every surface with the horizon colour by 1 - exp(-sigma * distance), as the game does."""
+    nt = mat.node_tree
+    out = next(n for n in nt.nodes if n.type == "OUTPUT_MATERIAL")
+    src = out.inputs["Surface"].links[0].from_socket
+    cam = nt.nodes.new("ShaderNodeCameraData")
+    m1 = nt.nodes.new("ShaderNodeMath")
+    m1.operation = "MULTIPLY"
+    m1.inputs[1].default_value = -FOG_SIGMA
+    nt.links.new(cam.outputs["View Distance"], m1.inputs[0])
+    ex = nt.nodes.new("ShaderNodeMath")
+    ex.operation = "EXPONENT"
+    nt.links.new(m1.outputs[0], ex.inputs[0])
+    fac = nt.nodes.new("ShaderNodeMath")
+    fac.operation = "SUBTRACT"
+    fac.inputs[0].default_value = 1.0
+    nt.links.new(ex.outputs[0], fac.inputs[1])
+    em = nt.nodes.new("ShaderNodeEmission")
+    em.inputs["Color"].default_value = (*[c * SKY_SCALE for c in HORIZON], 1.0)
+    mix = nt.nodes.new("ShaderNodeMixShader")
+    nt.links.new(fac.outputs[0], mix.inputs[0])
+    nt.links.new(src, mix.inputs[1])
+    nt.links.new(em.outputs[0], mix.inputs[2])
+    nt.links.new(mix.outputs[0], out.inputs["Surface"])
+
+
+def export_glb(path, objs):
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in objs:
+        o.select_set(True)
+        for c in o.children_recursive:
+            c.select_set(True)
+    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True,
+                              export_apply=True, export_yup=True, export_extras=False)
+
+
+def render_settings(scene):
+    scene.render.engine = "BLENDER_EEVEE"
+    scene.render.resolution_x, scene.render.resolution_y = RES
+    scene.render.resolution_percentage = 50 if QUICK else 100
+    scene.eevee.taa_render_samples = 16 if QUICK else 64
+    scene.view_settings.view_transform = "Khronos PBR Neutral"
+    scene.view_settings.look = "None"
+    scene.view_settings.exposure = 0.0
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.film_transparent = False
+
+
+def set_camera(cam, view, pose, fov):
+    R, p = camera_pose(view, pose)
+    cam.matrix_world = to_blender_object(R, p, True)
+    cam.data.sensor_fit = "VERTICAL"
+    cam.data.angle_y = math.radians(fov)
+    cam.data.clip_start = 0.05 if view == "cockpit" else 0.5
+    cam.data.clip_end = 30000
+
+
+def main():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    os.makedirs(os.path.join(ASSETS, "models"), exist_ok=True)
+    os.makedirs(DREAM, exist_ok=True)
+
+    plane, plane_mats = aeroplane()
+    export_glb(os.path.join(ASSETS, "models", "plane.glb"), [plane])
+
+    shared = {"eyewhite": material("EyeWhite", "#ffffff", rough=0.15, coat=0.5),
+              "pupil": material("Pupil", "#101014", rough=0.1, coat=0.8),
+              "string": material("String", "#f4f1ea", rough=0.8)}
+    balloons, hit = {}, {}
+    for i, (name, spec) in enumerate(ANIMALS.items()):
+        root, spheres = balloon(name, spec, shared)
+        root.location = (i * 30.0, 0, 0)
+        balloons[name] = root
+        hit[name] = spheres
+    for root in balloons.values():
+        root.location = (0, 0, 0)
+    export_glb(os.path.join(ASSETS, "models", "balloons.glb"), list(balloons.values()))
+
+    pm = {"bark": material("Bark", "#5b4330", rough=0.9),
+          "needles": material("Needles", "#2f5a2c", rough=0.85, vcol="tint"),
+          "leaves": material("Leaves", "#4f7f34", rough=0.8, vcol="tint"),
+          "walls": material("Walls", "#ece4d2", rough=0.85),
+          "roof": material("Roof", "#b8503a", rough=0.75, vcol="tint"),
+          "brick": material("Brick", "#8a4a36", rough=0.9)}
+    props = [conifer(pm), broadleaf(pm), house(pm)]
+    export_glb(os.path.join(ASSETS, "models", "props.glb"), props)
+
+    # ---- world description shared with the game
+    pose_chase = {"pos": (-560.0, -1900.0, 330.0), "heading": 14.0, "pitch": 2.0, "bank": 14.0}
+    pose_cockpit = {"pos": (420.0, -900.0, 442.0), "heading": 20.0, "pitch": 3.0, "bank": -10.0}
+
+    def ahead(pose, dist, lateral, dz):
+        f, u, r = plane_basis(pose["heading"], 0, 0)
+        p = three_pos(pose["pos"]) + f * dist + r * lateral + np.array([0, dz, 0])
+        return [float(p[0]), float(-p[2]), float(p[1])]
+
+    placements = {
+        "Pig": ahead(pose_chase, 120, -34, 6),
+        "Elephant": ahead(pose_chase, 300, 75, 35),
+        "Duck": ahead(pose_chase, 560, -120, 10),
+        "Bear": ahead(pose_cockpit, 170, 0, 9),
+        "Cat": [900.0, 300.0, 330.0],
+        "Frog": [-1300.0, -300.0, 260.0],
+        "Bunny": [100.0, 1600.0, 420.0],
+    }
+    yaw = {"Pig": 70.0, "Elephant": -50.0, "Duck": 110.0, "Bear": 160.0, "Cat": 20.0, "Frog": -120.0, "Bunny": 200.0}
+    world = {
+        "sun": {"azimuth": SUN_AZ, "elevation": SUN_EL, "strength": SUN_STRENGTH,
+                "dirThree": [float(v) for v in three_pos(sun_dir_blender())]},
+        "fog": {"sigma": FOG_SIGMA, "color": [c * SKY_SCALE for c in HORIZON]},
+        "eye": [float(v) for v in C @ np.array(EYE)],
+        "cockpitPitch": COCKPIT_PITCH, "fov": {"chase": FOV_CHASE, "cockpit": FOV_COCKPIT},
+        "balloons": [{"name": n, "pos": placements[n], "yaw": yaw[n],
+                      "hit": [[float(s[0]), float(s[2]), float(-s[1]), float(s[3])] for s in hit[n]]}
+                     for n in ANIMALS],
+        "poses": {"chase": pose_chase, "cockpit": pose_cockpit},
+    }
+    with open(os.path.join(ASSETS, "world.json"), "w") as f:
+        json.dump(world, f, indent=1)
+
+    # ---- scene for the renders
+    scene = bpy.context.scene
+    render_settings(scene)
+    sky_world()
+
+    # Sky panorama for the game (Cycles; world only).
+    pano = link(bpy.data.objects.new("Pano", bpy.data.cameras.new("Pano")))
+    pano.data.type = "PANO"
+    pano.data.panorama_type = "EQUIRECTANGULAR"
+    pano.rotation_euler = (math.pi / 2, 0, 0)
+    scene.camera = pano
+    for o in list(plane.children_recursive) + [plane] + [c for r in balloons.values() for c in [r] + list(r.children_recursive)] + props:
+        o.hide_render = True
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = 16
+    scene.render.resolution_x, scene.render.resolution_y = 2048, 1024
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "HDR"
+    scene.render.filepath = os.path.join(ASSETS, "sky.hdr")
+    bpy.ops.render.render(write_still=True)
+    render_settings(scene)
+
+    if not RENDER:
+        return
+
+    for o in list(plane.children_recursive) + [plane] + [c for r in balloons.values() for c in [r] + list(r.children_recursive)]:
+        o.hide_render = False
+    for o in plane.children_recursive:
+        if o.type == "MESH" and o.data.materials and o.data.materials[0].name in ("CanopyGlass", "SightGlass", "PropBlur", "Reticle"):
+            o.visible_shadow = False      # glass and the prop disc cast no shadow (matches the game)
+    for p in props:
+        p.hide_render = True
+        p.location = (0, 0, -500)
+
+    tmat = terrain_material()
+    terrain_objects(tmat)
+    water_mat = material("Water", "#1c3a44", rough=0.06)
+    bpy.ops.mesh.primitive_plane_add(size=3 * T.WORLD, location=(0, 0, T.WATER))
+    bpy.context.active_object.data.materials.append(water_mat)
+    bpy.context.active_object.name = "Water"
+
+    for kind, proto in (("conifer", props[0]), ("broadleaf", props[1]), ("houses", props[2])):
+        rows = np.fromfile(os.path.join(ASSETS, "terrain", f"{kind}.bin"), np.float32).reshape(-1, 8)
+        scatter_mesh(f"Scatter_{kind}", proto, rows, None)
+
+    sun = link(bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN")))
+    sun.data.energy = SUN_STRENGTH
+    sun.data.angle = math.radians(1.2)
+    sun.rotation_euler = Vector(sun_dir_blender()).to_track_quat("Z", "Y").to_euler()
+
+    for name, root in balloons.items():
+        b = next(x for x in world["balloons"] if x["name"] == name)
+        root.location = b["pos"]
+        root.rotation_euler = (0, 0, math.radians(-b["yaw"]))
+
+    for mat in bpy.data.materials:
+        if mat.use_nodes and any(n.type == "OUTPUT_MATERIAL" for n in mat.node_tree.nodes):
+            add_fog(mat)
+
+    cam = link(bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera")))
+    scene.camera = cam
+    for view, pose, fov in (("chase", pose_chase, FOV_CHASE), ("cockpit", pose_cockpit, FOV_COCKPIT)):
+        plane.matrix_world = to_blender_object(plane_rotation(pose), three_pos(pose["pos"]), False)
+        plane_mats["blur"].node_tree.nodes["Principled BSDF"].inputs["Alpha"].default_value = 0.14
+        set_camera(cam, view, pose, fov)
+        scene.render.filepath = os.path.join(DREAM, f"target_{view}.png")
+        bpy.ops.render.render(write_still=True)
+        print("rendered", scene.render.filepath)
+
+
+main()

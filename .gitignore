@@ -12,3 +12,5 @@ __pycache__/
 /AGENTS.md
 .agents/AGENTS.md
 .claude/CLAUDE.md
+.dream-loop/
+node_modules/

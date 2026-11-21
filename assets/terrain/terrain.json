@@ -1,0 +1,12 @@
+{
+ "world": 8000.0,
+ "hn": 513,
+ "water": 40.0,
+ "minHeight": 11.0,
+ "maxHeight": 1388.5546875,
+ "counts": {
+  "conifer": 8753,
+  "broadleaf": 11372,
+  "houses": 118
+ }
+}

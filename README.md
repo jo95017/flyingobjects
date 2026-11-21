@@ -1,7 +1,67 @@
-# .
+# Balloon Patrol
 
-## Overview
+A minimal flight simulator that runs in the browser. Fly a little red fighter
+over farmland, lakes and mountains and pop the cartoon-animal balloons.
 
 ## Setup
 
-## Usage
+Needs Node 18+ (for the Three.js package) and Python 3 (for a static server).
+
+```sh
+npm install
+npm run serve          # http://127.0.0.1:8765/
+```
+
+Open <http://127.0.0.1:8765/> in a desktop browser with WebGL 2.
+
+## Controls
+
+| Key | Action |
+|-----|--------|
+| ↑ / ↓ | Stick forward (nose down) / back (nose up) |
+| ← / → | Roll left / right. The rudder is automatic, so banking turns the aeroplane. |
+| Space | Fire the wing guns |
+| 1 | Cockpit: instrument panel and reflector gunsight |
+| 2 | Chase: above and behind |
+| 3 / 4 / 5 | Left / front / right |
+| 6 / 7 | Above / below |
+| 8 | Fly-by: a fixed spectator the aeroplane passes |
+| 9 | Orbit |
+| R | Restart |
+
+Flying into the ground or water crashes the aeroplane. It restarts after a
+couple of seconds. A popped balloon reappears after 25 seconds.
+
+Debug URL flags: `?pose=chase` or `?pose=cockpit` freezes the game at a
+reference pose, and `?clean` hides the HUD.
+
+## Rebuilding the assets
+
+Everything under `assets/` is generated and checked in. To regenerate it you
+need Blender 5.x, plus Python 3 with numpy and Pillow:
+
+```sh
+python3 tools/terrain.py                  # heightmap, colour map, tree and house positions
+npm run serve &                           # the dial baker loads src/dials.js through the server
+node tools/bake-dials.mjs                 # cockpit dial and gunsight textures
+blender -b -P tools/build_assets.py       # aeroplane, balloons, props, sky; target renders
+```
+
+`build_assets.py -- --no-render` skips the reference renders.
+
+## Tests
+
+```sh
+npm test
+```
+
+## Layout
+
+- `index.html`: page, HUD and import map
+- `src/main.js`: render loop, input, HUD, aeroplane set-up
+- `src/flight.js`: arcade flight model with coordinated (automatic) rudder
+- `src/views.js`: the nine camera views
+- `src/combat.js`: balloons, guns, tracers, hit tests, pop explosions, sounds
+- `src/world.js`: terrain, water, trees, houses, sky, sun and fog
+- `src/dials.js`: instrument faces, shared with the asset baker
+- `tools/`: asset generators (numpy terrain, Blender models and renders)

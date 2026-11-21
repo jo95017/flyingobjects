@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Dial baker</title>
+<body style="background:#333">
+<script type="module">
+  import { DIAL_NAMES, drawDial, drawReticle } from '../src/dials.js';
+  // Instrument state matching the cockpit target pose (see tools/build_assets.py).
+  const state = { speedKt: 210, altFt: 1450, headingDeg: 20, vsiFpm: 300, pitchDeg: 3, bankDeg: -10, turnRate: -1.5 };
+  window.__baked = {};
+  for (const name of DIAL_NAMES) {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 256;
+    drawDial(cv.getContext('2d'), name, state);
+    document.body.appendChild(cv);
+    window.__baked[name] = cv.toDataURL('image/png');
+  }
+  const r = document.createElement('canvas');
+  r.width = r.height = 256;
+  drawReticle(r.getContext('2d'));
+  document.body.appendChild(r);
+  window.__baked.reticle = r.toDataURL('image/png');
+  window.__done = true;
+</script>
