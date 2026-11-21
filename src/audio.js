@@ -5,10 +5,16 @@ const SPEED_OF_SOUND = 343;
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
+// Seconds for sound to reach a listener `dist` metres away who is closing at `closing` m/s.
+export function soundDelay(dist, closing) {
+  return dist / Math.max(SPEED_OF_SOUND + closing, 0.25 * SPEED_OF_SOUND);
+}
+
 export class Audio {
   constructor() {
     this.ctx = null;
     this.listener = { x: 0, y: 0, z: 0 };
+    this.listenerVel = { x: 0, y: 0, z: 0 };   // m/s, the camera's velocity
   }
 
   get running() { return Boolean(this.ctx) && this.ctx.state === 'running'; }
@@ -84,11 +90,14 @@ export class Audio {
     this.engine = e;
   }
 
-  // Distance attenuation and arrival delay for a sound made at world position p.
+  // Distance attenuation and arrival delay for a sound made now at world position p.
+  // A listener closing on the source at speed u meets the wavefront after d / (c + u).
   place(p, ref) {
     const dx = p.x - this.listener.x, dy = p.y - this.listener.y, dz = p.z - this.listener.z;
     const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    return { gain: clamp(ref / Math.max(dist, 1), 0.04, 1), delay: dist / SPEED_OF_SOUND };
+    const v = this.listenerVel;
+    const closing = dist > 1 ? (v.x * dx + v.y * dy + v.z * dz) / dist : 0;
+    return { gain: clamp(ref / Math.max(dist, 1), 0.04, 1), delay: soundDelay(dist, closing) };
   }
 
   // throttle 0..1, speed m/s, pos = aeroplane position.

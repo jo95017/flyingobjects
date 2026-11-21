@@ -143,3 +143,23 @@ test('switching models keeps the speed', () => {
   setRealistic(s, false);
   assert.ok(Math.abs(s.speed - v) < 1e-6 && s.realistic === false);
 });
+
+import { toMap } from '../src/minimap.js';
+import { soundDelay } from '../src/audio.js';
+
+test('minimap is heading-up: ahead is up, right is right', () => {
+  for (const hdg of [0, 40, 90, 200, 315]) {
+    const h = hdg * Math.PI / 180;
+    const ahead = toMap(Math.sin(h) * 100, -Math.cos(h) * 100, h, 1);
+    assert.ok(Math.abs(ahead.x) < 1e-6 && Math.abs(ahead.y + 100) < 1e-6, `${hdg}: ${JSON.stringify(ahead)}`);
+    const rightPt = toMap(Math.cos(h) * 100, Math.sin(h) * 100, h, 1);
+    assert.ok(Math.abs(rightPt.x - 100) < 1e-6 && Math.abs(rightPt.y) < 1e-6, `${hdg}: ${JSON.stringify(rightPt)}`);
+  }
+});
+
+test('sound delay: speed of sound, shorter when closing on the source', () => {
+  assert.ok(Math.abs(soundDelay(343, 0) - 1) < 1e-9);
+  assert.ok(Math.abs(soundDelay(300, 85) - 300 / 428) < 1e-9);
+  assert.ok(soundDelay(300, -85) > soundDelay(300, 0));
+  assert.ok(Number.isFinite(soundDelay(300, -1000)), 'receding faster than sound stays finite');
+});

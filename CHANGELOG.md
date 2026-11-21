@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-21 (minimap)
+- Round heading-up minimap with balloon dots, rim arrows and nearest-target readout.
+- Sound arrival delay allows for the camera closing on the source.
+- HUD and help bar stay inside the window at any size.
+
 ## 2026-11-21 (realistic flight)
 - R toggles a realistic flight model: lift and drag from angle of attack,
   stall past ~15 deg with wing drop and spin, speed-dependent controls.

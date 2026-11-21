@@ -12,6 +12,7 @@ import { Views, VIEW_NAMES } from './views.js';
 import { Combat } from './combat.js';
 import { DIAL_NAMES, drawDial } from './dials.js';
 import { Audio } from './audio.js';
+import { Minimap } from './minimap.js';
 
 const params = new URLSearchParams(location.search);
 const POSE = params.get('pose');
@@ -93,6 +94,8 @@ for (const name of DIAL_NAMES) {
 const audio = new Audio();
 const combat = new Combat(scene, balloonsGltf.scene, world, audio);
 const views = new Views(camera, world);
+const minimap = new Minimap(document.getElementById('minimap'), heightfield.size);
+const balloonColours = new Map(combat.balloons.map((b) => [b, b.color.getStyle()]));
 
 // ---- state
 let flight;
@@ -169,7 +172,12 @@ function frame() {
   plane.quaternion.copy(flight.quat);
   views.update(flight, dt, groundAt);
   env.followSun(flight.pos);
-  audio.listener = camera.position;
+  if (dt > 0) {
+    // A view switch teleports the camera: ignore anything faster than an aeroplane.
+    const v = camera.position.clone().sub(audio.listener).divideScalar(dt);
+    audio.listenerVel = v.length() < 200 ? v : { x: 0, y: 0, z: 0 };
+  }
+  audio.listener = camera.position.clone();
   audio.setEngine(flight.throttle, flight.speed, flight.pos, !flight.crashed && !frozen);
 
   const inst = POSE === 'cockpit'
@@ -189,6 +197,12 @@ function frame() {
     `Flight ${realistic ? 'realistic' : 'arcade'} (R)`,
     realistic && flight.stall > 0.3 ? '** STALL **' : '',
   ].join('\n');
+
+  const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(flight.quat);
+  minimap.draw(
+    { x: flight.pos.x, z: flight.pos.z, heading: Math.atan2(fwd.x, -fwd.z) },
+    combat.balloons.map((b) => ({ name: b.name, x: b.root.position.x, z: b.root.position.z, alive: b.alive, color: balloonColours.get(b) })),
+  );
 
   composer.render(dt);
 

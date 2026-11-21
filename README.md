@@ -35,7 +35,8 @@ Open <http://127.0.0.1:8765/> in a desktop browser with WebGL 2.
 
 The engine, guns and balloon pops have synthesised sound, which starts on the
 first key press (browsers block audio before then). Sounds fade with distance
-from the camera, and a distant pop arrives late, at the speed of sound.
+from the camera. A pop is heard after the bullet's flight time plus the sound's
+travel time to the camera, allowing for the camera moving towards it.
 
 **Arcade flight** (the default) is forgiving: the aeroplane goes exactly where
 the nose points, holds height at any speed, and turns cost no energy.
@@ -47,6 +48,11 @@ and power. Controls feel heavy when slow and sharp when fast, hard turns bleed
 speed, and the aeroplane stalls at about 41 m/s (80 kt) in level flight. The
 rudder stays automatic, but a spin can overpower it. The HUD shows the mode
 and a stall warning.
+
+The round minimap at the top right turns with the aeroplane (straight ahead is
+up) and covers 2.5 km. Balloons in range show as coloured dots; those further
+away show as arrows on the rim pointing towards them. Below it is the nearest
+balloon and its distance.
 
 Flying into the ground or water crashes the aeroplane. It restarts after a
 couple of seconds. A popped balloon reappears after 25 seconds.
@@ -82,6 +88,7 @@ npm test
 - `src/views.js`: the nine camera views
 - `src/combat.js`: balloons, guns, tracers, hit tests, pop explosions
 - `src/audio.js`: synthesised engine, gun, pop and crash sounds
+- `src/minimap.js`: heading-up round minimap with target arrows
 - `src/world.js`: terrain, water, trees, houses, sky, sun and fog
 - `src/dials.js`: instrument faces, shared with the asset baker
 - `tools/`: asset generators (numpy terrain, Blender models and renders)
