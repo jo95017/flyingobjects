@@ -1,5 +1,6 @@
 // Balloon Patrol: entry point, render loop, input and HUD.
-// URL flags: ?pose=chase|cockpit freezes the sim at a dream-loop target pose; ?clean hides the HUD.
+// URL flags: ?pose=chase|cockpit freezes the sim at a dream-loop target pose; ?clean hides the HUD;
+// ?quality=low for small GPUs such as the Raspberry Pi 5.
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -13,27 +14,44 @@ import { Combat } from './combat.js';
 import { DIAL_NAMES, drawDial } from './dials.js';
 import { Audio } from './audio.js';
 import { Minimap } from './minimap.js';
+import { mergeByMaterial } from './merge.js';
 
 const params = new URLSearchParams(location.search);
 const POSE = params.get('pose');
 if (POSE && !['chase', 'cockpit'].includes(POSE)) throw new Error(`unknown pose ${POSE}`);
 if (params.has('clean')) document.body.classList.add('clean');
 
+const QUALITY = {
+  high: {
+    pixelRatio: Math.min(window.devicePixelRatio, 1.5), msaa: 4, shadows: true, logDepth: true,
+    terrainStride: 1, farStride: 4, scatterRadius: Infinity, broadleaf: 'Broadleaf', debris: 140,
+  },
+  // Trees only within 1.5 km, simpler broadleaf, coarser terrain, no shadows or MSAA,
+  // 0.75x resolution, and no logarithmic depth (it defeats early depth testing).
+  low: {
+    pixelRatio: 0.75, msaa: 0, shadows: false, logDepth: false,
+    terrainStride: 2, farStride: 8, scatterRadius: 1500, broadleaf: 'BroadleafLow', debris: 60,
+  },
+};
+const qualityName = params.get('quality') ?? 'high';
+const quality = QUALITY[qualityName];
+if (!quality) throw new Error(`unknown quality ${qualityName}: use high or low`);
+
 const START = { pos: [-560, 330, 1900], heading: 14, pitch: 0, bank: 0, speed: 85 };
 
-const renderer = new THREE.WebGLRenderer({ antialias: false, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+const renderer = new THREE.WebGLRenderer({ antialias: false, logarithmicDepthBuffer: quality.logDepth, powerPreference: 'high-performance' });
+renderer.setPixelRatio(quality.pixelRatio);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.NeutralToneMapping;
 renderer.toneMappingExposure = 1.0;
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = quality.shadows;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.5, 30000);
 
-const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: quality.msaa });
 const composer = new EffectComposer(renderer, target);
 composer.addPass(new RenderPass(scene, camera));
 composer.addPass(new OutputPass());
@@ -52,12 +70,13 @@ const loader = new GLTFLoader();
 const [planeGltf, balloonsGltf, propsGltf] = await Promise.all(
   ['plane', 'balloons', 'props'].map((n) => loader.loadAsync(`assets/models/${n}.glb`)));
 
-const env = await buildWorld(scene, renderer, propsGltf.scene);
+const env = await buildWorld(scene, renderer, propsGltf.scene, quality);
 const { world, heightfield } = env;
 const groundAt = (x, z) => heightfield.groundAt(x, z);
 
 // ---- aeroplane
 const plane = planeGltf.scene.getObjectByName('Aeroplane');
+mergeByMaterial(plane);
 scene.add(plane);
 const dialCanvases = {};
 const dialTextures = [];
@@ -92,7 +111,7 @@ for (const name of DIAL_NAMES) {
 }
 
 const audio = new Audio();
-const combat = new Combat(scene, balloonsGltf.scene, world, audio);
+const combat = new Combat(scene, balloonsGltf.scene, world, audio, { debris: quality.debris });
 const views = new Views(camera, world);
 const minimap = new Minimap(document.getElementById('minimap'), heightfield.size);
 const balloonColours = new Map(combat.balloons.map((b) => [b, b.color.getStyle()]));
@@ -172,6 +191,7 @@ function frame() {
   plane.quaternion.copy(flight.quat);
   views.update(flight, dt, groundAt);
   env.followSun(flight.pos);
+  env.cullScatter(camera.position);
   if (dt > 0) {
     // A view switch teleports the camera: ignore anything faster than an aeroplane.
     const v = camera.position.clone().sub(audio.listener).divideScalar(dt);
@@ -195,6 +215,7 @@ function frame() {
     `Thr    ${(flight.throttle * 100).toFixed(0).padStart(4)} %`,
     `Popped ${combat.score}   Left ${combat.remaining}`,
     `Flight ${realistic ? 'realistic' : 'arcade'} (R)`,
+    `FPS    ${stats.fps.toFixed(0).padStart(4)}   ${qualityName} detail`,
     realistic && flight.stall > 0.3 ? '** STALL **' : '',
   ].join('\n');
 
@@ -225,6 +246,7 @@ window.__game = {
   get combat() { return combat; },
   get audio() { return audio; },
   get realistic() { return realistic; },
+  quality: qualityName,
   get views() { return views; },
   renderer, scene, camera, poseQuat,
   setView(v) { views.set(v); },

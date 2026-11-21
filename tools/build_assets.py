@@ -853,6 +853,24 @@ def broadleaf(m):
     return join("Broadleaf", parts)
 
 
+def broadleaf_low(m):
+    """Low-detail broadleaf (about 90 triangles) for ?quality=low."""
+    rng = np.random.default_rng(4)
+    trunk = tube("BroadLowTrunk", [(0, 0, -0.5), (0, 0, 4.5)], 0.42, m["bark"], sides=4)
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=2, radius=5.0)
+    for v in bm.verts:
+        v.co *= 1 + rng.uniform(-0.1, 0.1)
+        v.co.z *= 0.85
+        v.co += Vector((0, 0, 7.4))
+    me = bpy.data.meshes.new("CrownLow")
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.append(m["leaves"])
+    me.shade_smooth()
+    return join("BroadleafLow", [trunk, link(bpy.data.objects.new("CrownLow", me))])
+
+
 def house(m):
     walls = box("HouseWalls", (0, 0, 2.0), (6.0, 9.0, 5.0), m["walls"])
     v = [(-3.6, -4.9, 4.4), (3.6, -4.9, 4.4), (0, -4.9, 7.2), (-3.6, 4.9, 4.4), (3.6, 4.9, 4.4), (0, 4.9, 7.2)]
@@ -1223,7 +1241,7 @@ def main():
           "walls": material("Walls", "#ece4d2", rough=0.85),
           "roof": material("Roof", "#b8503a", rough=0.75, vcol="tint"),
           "brick": material("Brick", "#8a4a36", rough=0.9)}
-    props = [conifer(pm), broadleaf(pm), house(pm)]
+    props = [conifer(pm), broadleaf(pm), house(pm), broadleaf_low(pm)]
     export_glb(os.path.join(ASSETS, "models", "props.glb"), props)
 
     # ---- world description shared with the game

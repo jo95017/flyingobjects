@@ -57,6 +57,25 @@ balloon and its distance.
 Flying into the ground or water crashes the aeroplane. It restarts after a
 couple of seconds. A popped balloon reappears after 25 seconds.
 
+## Low detail and the Raspberry Pi
+
+Add `?quality=low` to the address for small graphics chips such as the
+Raspberry Pi 5. It only draws trees within 1.5 km, uses a simpler broadleaf
+tree, coarser terrain, no shadows or anti-aliasing, and renders at 0.75×
+resolution: about 0.4–0.8 million triangles a frame against about 4 million.
+The HUD shows the frame rate and the detail level.
+
+To make a package for a Pi (or for email):
+
+```sh
+npm run package        # dist/balloon-patrol.tar.gz, about 9 MB
+```
+
+It holds the game, its assets, only the Three.js files the game imports, a
+`start.sh` launcher (low detail by default, `./start.sh high` for full) and
+`README-PI.txt`. On the Pi: `tar -xzf balloon-patrol.tar.gz`, then
+`cd balloon-patrol && ./start.sh`. Nothing needs installing.
+
 Debug URL flags: `?pose=chase` or `?pose=cockpit` freezes the game at a
 reference pose, and `?clean` hides the HUD.
 
@@ -89,6 +108,8 @@ npm test
 - `src/combat.js`: balloons, guns, tracers, hit tests, pop explosions
 - `src/audio.js`: synthesised engine, gun, pop and crash sounds
 - `src/minimap.js`: heading-up round minimap with target arrows
+- `src/merge.js`: merges same-material meshes at load to cut draw calls
+- `tools/package.mjs`, `tools/pi/`: the Pi package and its launcher
 - `src/world.js`: terrain, water, trees, houses, sky, sun and fog
 - `src/dials.js`: instrument faces, shared with the asset baker
 - `tools/`: asset generators (numpy terrain, Blender models and renders)

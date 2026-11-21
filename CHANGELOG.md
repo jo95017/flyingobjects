@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-21 (low detail, Pi package)
+- `?quality=low`: trees within 1.5 km, simpler broadleaf, coarser terrain,
+  no shadows or MSAA, 0.75x resolution. FPS shown in the HUD.
+- Trees and houses split into 1 km cells (culled by distance and view);
+  same-material meshes merged at load (about 40% fewer draw calls).
+- `npm run package` builds a self-contained tarball with a Pi launcher.
+
 ## 2026-11-21 (minimap)
 - Round heading-up minimap with balloon dots, rim arrows and nearest-target readout.
 - Sound arrival delay allows for the camera closing on the source.

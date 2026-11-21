@@ -122,35 +122,51 @@ function terrainMaterial(colorMap, detailMap, size, anisotropy) {
 }
 
 const dummy = new THREE.Object3D();
+const CELL = 1000;   // metres: scatter is split into square cells that can be culled by distance
 
-// One InstancedMesh per primitive of a prop; `tinted` names the materials that take the per-instance tint.
+// Trees or houses as InstancedMeshes, one set per CELL x CELL cell so distant cells can be
+// hidden and off-screen cells frustum-culled. `tinted` names the materials that take the
+// per-instance tint.
 function scatter(proto, rows, tinted, shadows) {
-  const count = rows.length / 8;
   const group = new THREE.Group();
+  const cells = new Map();
+  for (let k = 0; k < rows.length / 8; k++) {
+    const key = `${Math.floor(rows[k * 8] / CELL)},${Math.floor(rows[k * 8 + 1] / CELL)}`;
+    if (!cells.has(key)) cells.set(key, []);
+    cells.get(key).push(k);
+  }
   const meshes = [];
   proto.traverse((o) => { if (o.isMesh) meshes.push(o); });
-  for (const src of meshes) {
-    const inst = new THREE.InstancedMesh(src.geometry, src.material, count);
-    const tint = tinted.includes(src.material.name);
-    const col = new THREE.Color();
-    for (let k = 0; k < count; k++) {
-      const r = rows.subarray(k * 8, k * 8 + 8);
-      dummy.position.set(r[0], r[2], -r[1]);
-      dummy.rotation.set(0, r[4], 0);
-      dummy.scale.setScalar(r[3]);
-      dummy.updateMatrix();
-      inst.setMatrixAt(k, dummy.matrix);
-      if (tint) inst.setColorAt(k, col.setRGB(r[5], r[6], r[7]));
+  const col = new THREE.Color();
+  const out = [];
+  for (const [key, idx] of cells) {
+    const [ci, cj] = key.split(',').map(Number);
+    const cell = new THREE.Group();
+    for (const src of meshes) {
+      const inst = new THREE.InstancedMesh(src.geometry, src.material, idx.length);
+      const tint = tinted.includes(src.material.name);
+      idx.forEach((k, i) => {
+        const r = rows.subarray(k * 8, k * 8 + 8);
+        dummy.position.set(r[0], r[2], -r[1]);
+        dummy.rotation.set(0, r[4], 0);
+        dummy.scale.setScalar(r[3]);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+        if (tint) inst.setColorAt(i, col.setRGB(r[5], r[6], r[7]));
+      });
+      inst.castShadow = shadows;
+      inst.receiveShadow = false;
+      inst.computeBoundingSphere();
+      cell.add(inst);
     }
-    inst.castShadow = shadows;
-    inst.receiveShadow = false;
-    inst.computeBoundingSphere();
-    group.add(inst);
+    group.add(cell);
+    out.push({ group: cell, x: (ci + 0.5) * CELL, z: -(cj + 0.5) * CELL });
   }
-  return group;
+  return { group, cells: out };
 }
 
-export async function buildWorld(scene, renderer, props) {
+// quality: { terrainStride, farStride, shadows, scatterRadius (m), broadleaf: prop name }
+export async function buildWorld(scene, renderer, props, quality) {
   const world = await loadJSON('assets/world.json');
   const info = await loadJSON('assets/terrain/terrain.json');
   const [heights, conifer, broadleaf, houses, colorMap, detailMap, sky] = await Promise.all([
@@ -178,10 +194,10 @@ export async function buildWorld(scene, renderer, props) {
 
   const aniso = renderer.capabilities.getMaxAnisotropy();
   const tmat = terrainMaterial(colorMap, detailMap, size, aniso);
-  const near = new THREE.Mesh(terrainGeometry(heights, n, size, 1), tmat);
+  const near = new THREE.Mesh(terrainGeometry(heights, n, size, quality.terrainStride), tmat);
   near.receiveShadow = true;
   scene.add(near);
-  const farGeo = terrainGeometry(heights, n, size, 4);
+  const farGeo = terrainGeometry(heights, n, size, quality.farStride);
   for (const ta of [-1, 0, 1]) {
     for (const tb of [-1, 0, 1]) {
       if (!ta && !tb) continue;
@@ -200,13 +216,18 @@ export async function buildWorld(scene, renderer, props) {
   waterMesh.receiveShadow = true;
   scene.add(waterMesh);
 
-  scene.add(scatter(props.getObjectByName('Conifer'), conifer, ['Needles'], true));
-  scene.add(scatter(props.getObjectByName('Broadleaf'), broadleaf, ['Leaves'], true));
-  scene.add(scatter(props.getObjectByName('House'), houses, ['Roof'], true));
+  const scatters = [
+    scatter(props.getObjectByName('Conifer'), conifer, ['Needles'], quality.shadows),
+    scatter(props.getObjectByName(quality.broadleaf), broadleaf, ['Leaves'], quality.shadows),
+    scatter(props.getObjectByName('House'), houses, ['Roof'], quality.shadows),
+  ];
+  for (const sct of scatters) scene.add(sct.group);
+  const cells = scatters.flatMap((sct) => sct.cells);
+  const reach = quality.scatterRadius + CELL * Math.SQRT1_2;
 
   const sunDir = new THREE.Vector3(...world.sun.dirThree).normalize();
   const sun = new THREE.DirectionalLight(0xffffff, world.sun.strength);
-  sun.castShadow = true;
+  sun.castShadow = quality.shadows;
   sun.shadow.mapSize.set(2048, 2048);
   const sc = sun.shadow.camera;
   sc.left = sc.bottom = -120;
@@ -224,6 +245,10 @@ export async function buildWorld(scene, renderer, props) {
     followSun(focus) {
       sun.target.position.copy(focus);
       sun.position.copy(focus).addScaledVector(sunDir, 1000);
+    },
+    // Hide tree and house cells beyond the quality's scatter radius.
+    cullScatter(eye) {
+      for (const c of cells) c.group.visible = Math.hypot(c.x - eye.x, c.z - eye.z) < reach;
     },
   };
 }

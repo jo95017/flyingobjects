@@ -1,6 +1,7 @@
 // Balloon targets, guns, tracers, hit detection and pop explosions (sounds in audio.js).
 
 import * as THREE from 'three';
+import { mergeByMaterial } from './merge.js';
 
 const MUZZLE_SPEED = 820;      // m/s
 const FIRE_INTERVAL = 0.07;    // s between rounds (alternating guns)
@@ -21,18 +22,24 @@ export function segmentHitsSphere(p0, p1, c, r) {
 }
 
 export class Combat {
-  constructor(scene, balloonsGltf, world, audio) {
+  constructor(scene, balloonsGltf, world, audio, { debris = 140 } = {}) {
     this.scene = scene;
     this.audio = audio;
+    this.debrisCount = debris;
     this.score = 0;
     this.cooldown = 0;
     this.gunIndex = 0;
     this.bullets = [];
     this.debris = [];
     this.puffs = [];
+    const merged = new Set();
     this.balloons = world.balloons.map((b) => {
       const proto = balloonsGltf.getObjectByName(`Balloon_${b.model}`);
       if (!proto) throw new Error(`balloons.glb has no Balloon_${b.model}`);
+      if (!merged.has(proto)) {
+        mergeByMaterial(proto);
+        merged.add(proto);
+      }
       const model = proto.clone();      // repeats share geometry and materials
       const root = new THREE.Group();
       root.add(model);
@@ -42,7 +49,7 @@ export class Combat {
       model.traverse((o) => {
         if (o.isMesh) {
           o.castShadow = true;
-          if (o.name.endsWith('Body')) color = o.material.color.clone();
+          if (o.material.name === `Latex_${b.model}`) color = o.material.color.clone();
         }
       });
       scene.add(root);
@@ -179,7 +186,7 @@ export class Combat {
     b.hit.forEach((h) => centre.add(h.world));
     centre.divideScalar(b.hit.length);
     this.audio.pop(centre);
-    for (let k = 0; k < 140; k++) {
+    for (let k = 0; k < this.debrisCount; k++) {
       const mat = new THREE.MeshStandardMaterial({
         color: b.color, roughness: 0.25, side: THREE.DoubleSide, transparent: true,
       });

@@ -163,3 +163,22 @@ test('sound delay: speed of sound, shorter when closing on the source', () => {
   assert.ok(soundDelay(300, -85) > soundDelay(300, 0));
   assert.ok(Number.isFinite(soundDelay(300, -1000)), 'receding faster than sound stays finite');
 });
+
+import * as THREE from 'three';
+import { mergeByMaterial } from '../src/merge.js';
+
+test('mergeByMaterial joins same-material meshes and keeps their placement', () => {
+  const root = new THREE.Group();
+  const red = new THREE.MeshStandardMaterial(), blue = new THREE.MeshStandardMaterial();
+  const a = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), red); a.position.set(10, 0, 0);
+  const b = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), red); b.position.set(-10, 0, 0);
+  const c = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), blue);
+  root.add(a, b, c);
+  assert.equal(mergeByMaterial(root), 1);
+  const meshes = root.children.filter((o) => o.isMesh);
+  assert.equal(meshes.length, 2);
+  const redMesh = meshes.find((m) => m.material === red);
+  redMesh.geometry.computeBoundingBox();
+  const bb = redMesh.geometry.boundingBox;
+  assert.ok(Math.abs(bb.min.x + 10.5) < 1e-6 && Math.abs(bb.max.x - 10.5) < 1e-6, JSON.stringify(bb));
+});

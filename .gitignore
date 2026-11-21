@@ -14,3 +14,4 @@ __pycache__/
 .claude/CLAUDE.md
 .dream-loop/
 node_modules/
+dist/
