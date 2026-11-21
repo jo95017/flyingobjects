@@ -1,0 +1,10 @@
+# Files that define this project's interface. A commit touching any of them
+# must also stage README.md, or say "README: unaffected - <why>" on a line of
+# its own in the commit message. prepdir's commit-msg hook, installed in
+# .git/prepdir-hooks/, enforces it.
+# Shell glob patterns, one per line, relative to the repository root.
+# Seeded by prepdir: trim or extend to fit the project.
+src/*
+Cargo.toml
+pyproject.toml
+package.json
