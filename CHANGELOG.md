@@ -7,7 +7,7 @@
   stick climbs, descends and turns on the spot.
 - Dragon fire on Space: a flame stream that pops balloons within about 40 m, with
   a glow on the head (high detail) and a roaring sound. Wing-flap whooshes replace
-  the engine. View 1 on the dragon is a rider's seat.
+  the engine. View 1 on the dragon sits on its head.
 
 ## 2026-11-21 (low detail, Pi package)
 - `?quality=low`: trees within 1.5 km, simpler broadleaf, coarser terrain,

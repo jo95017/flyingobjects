@@ -5,9 +5,10 @@ import { Vector3 } from 'three';
 import { mergeByMaterial } from './merge.js';
 
 const FLAP_AMPLITUDE = 0.55;     // radians either side of the rest pose
-// View 1 on the dragon: a rider on its back, above and behind the horns (model space).
-export const RIDER_EYE = new Vector3(0, 3.5, -0.4);
-export const RIDER_PITCH = -12 * Math.PI / 180;
+// View 1 on the dragon: sitting on top of its head, just in front of the horns and
+// ahead of every spine, looking out over the snout (model space: x left, y up, z forward).
+export const RIDER_EYE = new Vector3(0, 2.8, 3.3);
+export const RIDER_PITCH = -11 * Math.PI / 180;
 
 export class DragonModel {
   constructor(gltfScene) {

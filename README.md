@@ -45,7 +45,7 @@ then climbs or descends (down arrow climbs, as on the aeroplane), and left/right
 turns it on the spot. At speed it flies where its nose points, like arcade mode.
 Space breathes fire about 40 m ahead, and the flames pop any balloon they touch.
 Its wings beat faster with more throttle and hardest in a hover, and each downstroke
-makes a whoosh. View 1 becomes a rider's seat on its back. R still switches the
+makes a whoosh. View 1 puts you on top of its head, looking out over the snout. R still switches the
 aeroplane's flight model, and the setting applies when you swap back.
 
 **Arcade flight** (the default) is forgiving: the aeroplane goes exactly where
