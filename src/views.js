@@ -18,8 +18,10 @@ const m = new THREE.Matrix4();
 export class Views {
   constructor(camera, world) {
     this.camera = camera;
-    this.eye = new THREE.Vector3(...world.eye);
-    this.cockpitPitch = world.cockpitPitch * Math.PI / 180;
+    this.pilotEye = new THREE.Vector3(...world.eye);
+    this.pilotPitch = world.cockpitPitch * Math.PI / 180;
+    this.eye = this.pilotEye;
+    this.cockpitPitch = this.pilotPitch;
     this.fov = world.fov;
     this.view = 2;
     this.flyby = null;
@@ -32,6 +34,13 @@ export class Views {
   }
 
   get isCockpit() { return this.view === 1; }
+
+  // View 1 from a rider on the dragon's back (eye in model space, pitch in radians), or
+  // back in the aeroplane's cockpit when called with no arguments.
+  setRider(eye, pitch) {
+    this.eye = eye ?? this.pilotEye;
+    this.cockpitPitch = pitch ?? this.pilotPitch;
+  }
 
   update(s, dt, groundAt) {
     const cam = this.camera;

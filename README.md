@@ -23,7 +23,7 @@ Open <http://127.0.0.1:8765/> in a desktop browser with WebGL 2.
 | ↑ / ↓ | Stick forward (nose down) / back (nose up) |
 | ← / → | Roll left / right. The rudder is automatic, so banking turns the aeroplane. |
 | = / - | More / less throttle (also numpad + / −) |
-| Space | Fire the wing guns |
+| Space | Fire the wing guns (on the dragon: breathe fire) |
 | 1 | Cockpit: instrument panel and reflector gunsight |
 | 2 | Chase: above and behind |
 | 3 / 4 / 5 | Left / front / right |
@@ -31,13 +31,22 @@ Open <http://127.0.0.1:8765/> in a desktop browser with WebGL 2.
 | 8 | Fly-by: a fixed spectator the aeroplane passes |
 | 9 | Orbit |
 | R | Realistic flight on / off (arcade is the default) |
-| D | Swap the aeroplane for the green dragon and back (so far the dragon flies, sounds and shoots like the aeroplane) |
+| D | Swap the aeroplane for the green dragon and back |
 | Enter | Restart |
 
 The engine, guns and balloon pops have synthesised sound, which starts on the
 first key press (browsers block audio before then). Sounds fade with distance
 from the camera. A pop is heard after the bullet's flight time plus the sound's
 travel time to the camera, allowing for the camera moving towards it.
+
+**The dragon** (D) never stalls. The throttle sets its airspeed, from a hover at
+zero up to 45 m/s. When it is slow it levels itself and holds its height: the stick
+then climbs or descends (down arrow climbs, as on the aeroplane), and left/right
+turns it on the spot. At speed it flies where its nose points, like arcade mode.
+Space breathes fire about 40 m ahead, and the flames pop any balloon they touch.
+Its wings beat faster with more throttle and hardest in a hover, and each downstroke
+makes a whoosh. View 1 becomes a rider's seat on its back. R still switches the
+aeroplane's flight model, and the setting applies when you swap back.
 
 **Arcade flight** (the default) is forgiving: the aeroplane goes exactly where
 the nose points, holds height at any speed, and turns cost no energy.

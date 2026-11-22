@@ -1,4 +1,5 @@
-// Synthesised sound (Web Audio): piston engine, guns, balloon bangs, crash.
+// Synthesised sound (Web Audio): piston engine, guns, balloon bangs, crash, and for the
+// dragon, wing flaps and the roar of its fire.
 // Nothing plays until the first key press; browsers block audio before a user gesture.
 
 const SPEED_OF_SOUND = 343;
@@ -88,6 +89,25 @@ export class Audio {
     e.lfo.start();
     mix.connect(shaper).connect(e.filter).connect(e.chug).connect(e.out).connect(this.master);
     this.engine = e;
+
+    // Fire roar: low rumble plus a hissing band, both from looped noise.
+    this.flameOut = ctx.createGain();
+    this.flameOut.gain.value = 0;
+    for (const [type, freq, q, level] of [['lowpass', 380, 0.7, 1.0], ['bandpass', 2200, 1.2, 0.35]]) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noise;
+      src.loop = true;
+      src.playbackRate.value = type === 'lowpass' ? 0.6 : 1.0;
+      const f = ctx.createBiquadFilter();
+      f.type = type;
+      f.frequency.value = freq;
+      f.Q.value = q;
+      const g = ctx.createGain();
+      g.gain.value = level;
+      src.connect(f).connect(g).connect(this.flameOut);
+      src.start();
+    }
+    this.flameOut.connect(this.master);
   }
 
   // Distance attenuation and arrival delay for a sound made now at world position p.
@@ -160,6 +180,38 @@ export class Audio {
     this.noiseHit(t, 0.45, 'lowpass', 6000, 300, 1.0 * gain);
     this.tone(t, 0.1, 'square', 700, 160, 0.25 * gain);
     this.tone(t, 0.8, 'sine', 95, 32, 0.9 * gain);
+  }
+
+  // One downstroke of the dragon's wings: a low whoosh that swells and dies away over
+  // `duration` seconds, with a soft thump of air at its peak. strength 0..1.
+  flap(pos, duration, strength) {
+    if (!this.running) return;
+    const ctx = this.ctx;
+    const { gain, delay } = this.place(pos, 30);
+    const t = ctx.currentTime + delay;
+    const level = (0.35 + 0.45 * strength) * gain;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const filt = ctx.createBiquadFilter();
+    filt.type = 'lowpass';
+    filt.Q.value = 1.4;
+    filt.frequency.setValueAtTime(350, t);
+    filt.frequency.linearRampToValueAtTime(900 + 500 * strength, t + 0.4 * duration);
+    filt.frequency.exponentialRampToValueAtTime(180, t + duration);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(level, t + 0.4 * duration);
+    g.gain.exponentialRampToValueAtTime(0.001, t + duration);
+    src.connect(filt).connect(g).connect(this.master);
+    src.start(t, Math.random() * 0.8, duration + 0.05);
+    this.tone(t + 0.35 * duration, 0.3, 'sine', 75, 38, 0.4 * level);
+  }
+
+  // Fire breath on or off, at the dragon's mouth.
+  setFlame(on, pos) {
+    if (!this.running) return;
+    const { gain } = this.place(pos, 25);
+    this.flameOut.gain.setTargetAtTime(on ? 0.55 * gain : 0, this.ctx.currentTime, on ? 0.05 : 0.15);
   }
 
   crash(pos) {

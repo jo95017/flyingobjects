@@ -1,9 +1,13 @@
 // The green dragon model from dragon.glb: body merged by material, wings left as
 // separate groups hinged at the shoulders so they can flap.
 
+import { Vector3 } from 'three';
 import { mergeByMaterial } from './merge.js';
 
 const FLAP_AMPLITUDE = 0.55;     // radians either side of the rest pose
+// View 1 on the dragon: a rider on its back, above and behind the horns (model space).
+export const RIDER_EYE = new Vector3(0, 3.5, -0.4);
+export const RIDER_PITCH = -12 * Math.PI / 180;
 
 export class DragonModel {
   constructor(gltfScene) {

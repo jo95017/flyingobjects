@@ -1,7 +1,10 @@
-// Two flight models sharing one state, both with an automatic (coordinated) rudder:
+// Three flight models sharing one state, all with an automatic (coordinated) rudder:
 //  - arcade (default): the aeroplane flies exactly where the nose points;
 //  - realistic: lift and drag from angle of attack, a real stall with wing drop and
-//    spin, control authority that grows with airspeed. Toggle with setRealistic().
+//    spin, control authority that grows with airspeed. Toggle with setRealistic();
+//  - dragon: throttle sets the airspeed down to a hover; it never stalls. When slow it
+//    levels itself, the stick climbs or descends and left/right turns on the spot.
+//    Toggle with setDragon(); it takes precedence over realistic.
 // Three.js axes: x east, y up, z south. Aeroplane local axes: x = left, y = up, z = forward.
 
 import { Quaternion, Vector3, Matrix4 } from 'three';
@@ -29,6 +32,12 @@ const Q_REF = 0.5 * 1.1 * 85 * 85; // dynamic pressure at cruise: control author
 const ALPHA_TRIM = 0.04;           // hands-off angle of attack: about level cruise
 const ALPHA_STICK = 0.32;          // full back stick asks for ALPHA_TRIM + this: holding it stalls the wing
 const SUBSTEP = 1 / 120;
+
+// Dragon.
+export const DRAGON_MAX_SPEED = 45;   // m/s at full throttle
+const DRAGON_ACCEL = 0.7;          // 1/s, how quickly airspeed follows the throttle
+const DRAGON_CLIMB = 8;            // m/s straight up or down at full stick in a hover
+const DRAGON_SPIN = 1.1;           // rad/s turning on the spot at full stick
 
 const X = new Vector3(1, 0, 0);
 const Y = new Vector3(0, 1, 0);
@@ -64,12 +73,19 @@ export function createFlight({ pos, heading, pitch = 0, bank = 0, speed = 85 }) 
     alpha: 0,
     stall: 0,                               // 0 = flying, 1 = fully stalled
     dropDir: 0,                             // which wing drops in a stall: +1 right, -1 left
+    dragon: false,
+    climb: 0,                               // dragon: vertical speed from flapping in a hover, m/s
+    hover: 0,                               // dragon: 0 = flying on the wing, 1 = hovering
   };
 }
 
 // Switch models in flight, carrying the current speed over.
 export function setRealistic(s, on) {
   if (on === s.realistic) return;
+  if (s.dragon) {              // only remembered; it applies when the aeroplane is back
+    s.realistic = on;
+    return;
+  }
   if (on) {
     forward(s, s.vel).multiplyScalar(s.speed);
     s.rates.pitch = s.rates.roll = s.rates.yaw = 0;
@@ -78,6 +94,25 @@ export function setRealistic(s, on) {
     s.alpha = s.stall = s.dropDir = 0;
   }
   s.realistic = on;
+}
+
+// Swap between the aeroplane and the dragon in flight. The dragon keeps the speed
+// (up to its maximum); the aeroplane leaves a hover at cruise speed.
+export function setDragon(s, on) {
+  if (on === s.dragon) return;
+  if (on) {
+    s.speed = Math.min(s.realistic ? s.vel.length() : s.speed, DRAGON_MAX_SPEED);
+    s.throttle = s.speed / DRAGON_MAX_SPEED;
+    s.climb = 0;
+  } else {
+    s.speed = Math.max(s.speed, 85);
+    s.throttle = CRUISE_THROTTLE;
+    forward(s, s.vel).multiplyScalar(s.speed);
+    s.rates.pitch = s.rates.roll = s.rates.yaw = 0;
+    s.hover = 0;
+  }
+  s.alpha = s.stall = s.dropDir = 0;
+  s.dragon = on;
 }
 
 const smoothstep = (e0, e1, x) => {
@@ -115,6 +150,7 @@ export function step(s, input, dt, groundAt) {
   s.stick.pitch += (input.pitch - s.stick.pitch) * k;
   s.stick.roll += (input.roll - s.stick.roll) * k;
   s.throttle = Math.max(0, Math.min(1, s.throttle + (input.throttle ?? 0) * THROTTLE_RATE * dt));
+  if (s.dragon) return stepDragon(s, dt, groundAt);
   return s.realistic ? stepRealistic(s, dt, groundAt) : stepArcade(s, dt, groundAt);
 }
 
@@ -140,6 +176,38 @@ function stepArcade(s, dt, groundAt) {
   s.pos.addScaledVector(tmpV, s.speed * dt);
 
   if (s.pos.y - groundAt(s.pos.x, s.pos.z) < 1.2) s.crashed = true;
+  return s;
+}
+
+function stepDragon(s, dt, groundAt) {
+  const h = 1 - smoothstep(4, 16, s.speed);           // hover blend
+  s.hover = h;
+  let { pitch, bank } = attitude(s);
+
+  // On the wing it flies like the arcade aeroplane; in a hover the nose and wings level
+  // themselves and the stick works the climb and the spin instead.
+  const pitchRate = s.stick.pitch * PITCH_RATE * (1 - 0.8 * h) - h * 1.5 * pitch;
+  const rollRate = s.stick.roll * 1.8 * (1 - h) - h * 2.5 * bank;
+  s.quat.multiply(tmpQ.setFromAxisAngle(X, -pitchRate * dt));
+  s.quat.multiply(tmpQ.setFromAxisAngle(Z, rollRate * dt));
+  ({ pitch, bank } = attitude(s));
+  const b = clamp(bank, -1.4, 1.4);
+  s.turnRate = (1 - h) * (G * Math.tan(b) / Math.max(s.speed, 12)) * Math.cos(pitch) + h * s.stick.roll * DRAGON_SPIN;
+  s.quat.premultiply(tmpQ.setFromAxisAngle(Y, -s.turnRate * dt)).normalize();
+
+  // Airspeed follows the throttle; diving adds a little, climbing costs a little.
+  const target = s.throttle * DRAGON_MAX_SPEED;
+  s.speed += ((target - s.speed) * DRAGON_ACCEL - 0.5 * G * Math.sin(pitch) * (1 - h)) * dt;
+  s.speed = clamp(s.speed, 0, DRAGON_MAX_SPEED * 1.4);
+  s.climb += (h * s.stick.pitch * DRAGON_CLIMB - s.climb) * Math.min(1, dt * 3);
+
+  forward(s, tmpV);
+  s.pos.addScaledVector(tmpV, s.speed * dt);
+  s.pos.y += s.climb * dt;
+  s.vy = tmpV.y * s.speed + s.climb;
+  s.alpha = s.stall = 0;
+
+  if (s.pos.y - groundAt(s.pos.x, s.pos.z) < 1.5) s.crashed = true;
   return s;
 }
 

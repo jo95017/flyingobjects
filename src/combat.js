@@ -1,4 +1,5 @@
-// Balloon targets, guns, tracers, hit detection and pop explosions (sounds in audio.js).
+// Balloon targets, guns, tracers, hit detection (bullets and dragon fire) and pop
+// explosions (sounds in audio.js).
 
 import * as THREE from 'three';
 import { mergeByMaterial } from './merge.js';
@@ -129,18 +130,8 @@ export class Combat {
       u.pos.addScaledVector(u.vel, dt);
       u.age += dt;
       u.mesh.position.copy(u.pos);
-      let dead = u.age > BULLET_LIFE || u.pos.y < groundAt(u.pos.x, u.pos.z);
-      if (!dead) {
-        for (const b of this.balloons) {
-          if (!b.alive) continue;
-          const sc = b.root.scale.x;
-          if (b.hit.some((h) => segmentHitsSphere(u.prev, u.pos, h.world, h.r * sc))) {
-            this.pop(b, time);
-            dead = true;
-            break;
-          }
-        }
-      }
+      const dead = u.age > BULLET_LIFE || u.pos.y < groundAt(u.pos.x, u.pos.z)
+        || this.strike(u.prev, u.pos, 0, time);
       if (dead) {
         this.scene.remove(u.mesh);
         this.bullets.splice(i, 1);
@@ -175,6 +166,24 @@ export class Combat {
         this.puffs.splice(i, 1);
       }
     }
+  }
+
+  // Pops the first live balloon the segment p0->p1 (thickened by `radius`) touches.
+  strike(p0, p1, radius, time) {
+    for (const b of this.balloons) {
+      if (!b.alive) continue;
+      const sc = b.root.scale.x;
+      if (b.hit.some((h) => segmentHitsSphere(p0, p1, h.world, h.r * sc + radius))) {
+        this.pop(b, time);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Dragon fire: every particle still hot enough pops what it touches.
+  burn(flames, time) {
+    for (const p of flames.burning()) this.strike(p.prev, p.pos, 0.4 * p.size, time);
   }
 
   pop(b, time) {

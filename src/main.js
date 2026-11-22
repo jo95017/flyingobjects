@@ -8,14 +8,15 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildWorld } from './world.js';
-import { createFlight, step, instruments, poseQuat, setRealistic } from './flight.js';
+import { createFlight, step, instruments, poseQuat, setRealistic, setDragon, forward } from './flight.js';
 import { Views, VIEW_NAMES } from './views.js';
 import { Combat } from './combat.js';
 import { DIAL_NAMES, drawDial } from './dials.js';
 import { Audio } from './audio.js';
 import { Minimap } from './minimap.js';
 import { mergeByMaterial } from './merge.js';
-import { DragonModel } from './dragon.js';
+import { DragonModel, RIDER_EYE, RIDER_PITCH } from './dragon.js';
+import { Flames } from './flames.js';
 
 const params = new URLSearchParams(location.search);
 const POSE = params.get('pose');
@@ -28,12 +29,14 @@ const QUALITY = {
   high: {
     pixelRatio: Math.min(window.devicePixelRatio, 1.5), msaa: 4, shadows: true, logDepth: true,
     terrainStride: 1, farStride: 4, scatterRadius: Infinity, broadleaf: 'Broadleaf', debris: 140,
+    flames: { max: 240, rate: 200, light: true },
   },
   // Trees only within 1.5 km, simpler broadleaf, coarser terrain, no shadows or MSAA,
   // 0.75x resolution, and no logarithmic depth (it defeats early depth testing).
   low: {
     pixelRatio: 0.75, msaa: 0, shadows: false, logDepth: false,
     terrainStride: 2, farStride: 8, scatterRadius: 1500, broadleaf: 'BroadleafLow', debris: 60,
+    flames: { max: 120, rate: 100, light: false },
   },
 };
 const qualityName = params.get('quality') ?? 'high';
@@ -118,7 +121,10 @@ const dragon = new DragonModel(dragonGltf.scene);
 scene.add(dragon.root);
 let isDragon = VEHICLE === 'dragon';
 let flapPhase = 0;
-const FLAP_HZ = 1.2;
+let breathing = false;
+const flames = new Flames(scene, quality.flames);
+const mouth = new THREE.Vector3();
+const dragonVel = new THREE.Vector3();
 function showVehicle() {
   plane.visible = !isDragon;
   dragon.root.visible = isDragon;
@@ -141,6 +147,7 @@ function reset() {
     ? createFlight({ pos: [p.pos[0], p.pos[2], -p.pos[1]], heading: p.heading, pitch: p.pitch, bank: p.bank })
     : createFlight(START);
   setRealistic(flight, realistic);
+  setDragon(flight, isDragon);
   crashTime = 0;
   msg.textContent = '';
 }
@@ -160,6 +167,9 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Enter' || e.code === 'NumpadEnter') reset();
   if (e.code === 'KeyD' && !e.repeat) {
     isDragon = !isDragon;
+    setDragon(flight, isDragon);
+    if (isDragon) views.setRider(RIDER_EYE, RIDER_PITCH);
+    else views.setRider();
     showVehicle();
   }
   if (e.code === 'KeyR' && !e.repeat) {
@@ -172,6 +182,7 @@ window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
 
 reset();
+if (isDragon) views.setRider(RIDER_EYE, RIDER_PITCH);
 document.getElementById('loading').remove();
 
 // ---- loop
@@ -193,7 +204,7 @@ function frame() {
         - (keys.has('Minus') || keys.has('NumpadSubtract') ? 1 : 0),
     };
     step(flight, input, dt, groundAt);
-    combat.fire(flight, dt, keys.has('Space'));
+    combat.fire(flight, dt, keys.has('Space') && !isDragon);
     if (flight.crashed) {
       if (!crashTime) {
         crashTime = time;
@@ -210,9 +221,31 @@ function frame() {
   body.position.copy(flight.pos);
   body.quaternion.copy(flight.quat);
   if (isDragon) {
-    if (!frozen) flapPhase = (flapPhase + dt * 2 * Math.PI * FLAP_HZ) % (2 * Math.PI);
+    if (!frozen && !flight.crashed) {
+      // Beat faster with more throttle and hardest in a hover. Each downstroke starts
+      // with the wings at the top (phase pi/2) and gets a whoosh.
+      const strength = Math.max(flight.throttle, flight.hover);
+      const hz = 0.9 + 0.6 * flight.throttle + 0.8 * flight.hover;
+      const before = flapPhase;
+      flapPhase = (flapPhase + dt * 2 * Math.PI * hz) % (2 * Math.PI);
+      const top = Math.PI / 2;
+      if (before < top && (flapPhase >= top || flapPhase < before)) audio.flap(flight.pos, 0.5 / hz, strength);
+    }
     dragon.setFlap(flapPhase);
+    dragon.root.updateMatrixWorld();
+    dragon.mouth.getWorldPosition(mouth);
   }
+  breathing = isDragon && !frozen && !flight.crashed && keys.has('Space');
+  if (breathing) {
+    const fwd = forward(flight);
+    dragonVel.copy(fwd).multiplyScalar(flight.speed);
+    dragonVel.y += flight.climb;
+    flames.emit(mouth, fwd, dragonVel, dt);
+  }
+  flames.update(dt, time, breathing, mouth);
+  combat.burn(flames, time);
+  flames.setScale(camera, renderer.domElement.height);
+  audio.setFlame(breathing, mouth);
   views.update(flight, dt, groundAt);
   env.followSun(flight.pos);
   env.cullScatter(camera.position);
@@ -222,25 +255,25 @@ function frame() {
     audio.listenerVel = v.length() < 200 ? v : { x: 0, y: 0, z: 0 };
   }
   audio.listener = camera.position.clone();
-  audio.setEngine(flight.throttle, flight.speed, flight.pos, !flight.crashed && !frozen);
+  audio.setEngine(flight.throttle, flight.speed, flight.pos, !flight.crashed && !frozen && !isDragon);
 
   const inst = POSE === 'cockpit'
     ? { speedKt: 210, altFt: 1450, headingDeg: 20, vsiFpm: 300, pitchDeg: 3, bankDeg: -10, turnRate: -1.5 }
     : instruments(flight);
-  if (views.isCockpit && (dialFrame++ % 2 === 0)) {
+  if (views.isCockpit && !isDragon && (dialFrame++ % 2 === 0)) {
     for (const name of DIAL_NAMES) drawDial(dialCanvases[name], name, inst);
     for (const t of dialTextures) t.needsUpdate = true;
   }
 
   hud.textContent = [
-    `${VIEW_NAMES[views.view]} view`,
+    `${views.isCockpit && isDragon ? 'Rider' : VIEW_NAMES[views.view]} view`,
     `Speed  ${inst.speedKt.toFixed(0).padStart(4)} kt`,
     `Alt    ${inst.altFt.toFixed(0).padStart(5)} ft`,
     `Thr    ${(flight.throttle * 100).toFixed(0).padStart(4)} %`,
     `Popped ${combat.score}   Left ${combat.remaining}`,
-    `Flight ${realistic ? 'realistic' : 'arcade'} (R)`,
+    isDragon ? `Dragon ${flight.hover > 0.5 ? 'hovering' : 'flying'} (D)` : `Flight ${realistic ? 'realistic' : 'arcade'} (R)`,
     `FPS    ${stats.fps.toFixed(0).padStart(4)}   ${qualityName} detail`,
-    realistic && flight.stall > 0.3 ? '** STALL **' : '',
+    !isDragon && realistic && flight.stall > 0.3 ? '** STALL **' : '',
   ].join('\n');
 
   const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(flight.quat);
@@ -268,6 +301,7 @@ window.__game = {
   get stats() { return stats; },
   get flight() { return flight; },
   get combat() { return combat; },
+  get flames() { return flames; },
   get audio() { return audio; },
   get realistic() { return realistic; },
   get isDragon() { return isDragon; },

@@ -182,3 +182,66 @@ test('mergeByMaterial joins same-material meshes and keeps their placement', () 
   const bb = redMesh.geometry.boundingBox;
   assert.ok(Math.abs(bb.min.x + 10.5) < 1e-6 && Math.abs(bb.max.x - 10.5) < 1e-6, JSON.stringify(bb));
 });
+
+import { setDragon, DRAGON_MAX_SPEED } from '../src/flight.js';
+import { flameReach, BURN_UNTIL } from '../src/flames.js';
+
+const dragonAt = (speed) => {
+  const s = createFlight({ pos: [0, 500, 0], heading: 0, speed });
+  setDragon(s, true);
+  return s;
+};
+
+test('dragon: zero throttle slows to a hover that holds height without stalling', () => {
+  const s = dragonAt(40);
+  run(s, { pitch: 0, roll: 0, throttle: -1 }, 12);
+  assert.ok(s.speed < 1 && s.hover > 0.99, `speed ${s.speed} hover ${s.hover}`);
+  const y = s.pos.y;
+  run(s, { pitch: 0, roll: 0 }, 5);
+  assert.ok(Math.abs(s.pos.y - y) < 0.1, `height ${y} -> ${s.pos.y}`);
+  assert.ok(Math.abs(attitude(s).pitch) < 0.02, 'nose level');
+  assert.equal(s.crashed, false);
+});
+
+test('dragon: in a hover the stick climbs, descends and turns on the spot', () => {
+  const up = run(dragonAt(0), { pitch: 1, roll: 0 }, 2);
+  const down = run(dragonAt(0), { pitch: -1, roll: 0 }, 2);
+  assert.ok(up.pos.y > 510 && down.pos.y < 490, `${up.pos.y} ${down.pos.y}`);
+  const turn = run(dragonAt(0), { pitch: 0, roll: 1 }, 1);
+  const h = instruments(turn).headingDeg;
+  assert.ok(h > 45 && h < 90, `heading ${h}`);
+  assert.ok(Math.hypot(turn.pos.x, turn.pos.z) < 1, 'stays put');
+  assert.ok(Math.abs(attitude(turn).bank) < 0.05, 'wings level');
+});
+
+test('dragon: full throttle reaches its top speed and flies where the nose points', () => {
+  const s = run(dragonAt(10), { pitch: 0, roll: 0, throttle: 1 }, 10);
+  assert.ok(Math.abs(s.speed - DRAGON_MAX_SPEED) < 1, `speed ${s.speed}`);
+  assert.ok(s.pos.z < -200 && Math.abs(s.pos.y - 500) < 1, JSON.stringify(s.pos));
+});
+
+test('switching to the dragon and back keeps flying speeds', () => {
+  const s = createFlight({ pos: [0, 500, 0], heading: 0, speed: 85 });
+  setDragon(s, true);
+  assert.equal(s.speed, DRAGON_MAX_SPEED);
+  s.speed = 0;
+  setDragon(s, false);
+  assert.ok(s.speed >= 85, `speed ${s.speed}`);
+  run(s, { pitch: 0, roll: 0 }, 3);
+  assert.ok(s.pos.y > 495, 'aeroplane flies on');
+});
+
+test('flames reach about 40 m while still hot enough to burn', () => {
+  const reach = flameReach(0.9 * BURN_UNTIL);
+  assert.ok(reach > 30 && reach < 45, `reach ${reach}`);
+});
+
+test('R while on the dragon leaves the hover alone and applies to the aeroplane', () => {
+  const s = dragonAt(0);
+  setRealistic(s, true);
+  assert.equal(s.speed, 0);
+  setDragon(s, false);
+  assert.ok(s.realistic && s.vel.length() >= 85, `vel ${s.vel.length()}`);
+  run(s, { pitch: 0, roll: 0 }, 3);
+  assert.equal(s.crashed, false);
+});

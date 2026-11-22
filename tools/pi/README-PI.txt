@@ -26,10 +26,11 @@ If the picture is very slow, check that chrome://gpu in Chromium says
 Controls
   Arrows      stick (up = nose down, down = nose up, left/right = roll)
   = / -       throttle up / down
-  Space       fire
+  Space       fire (the dragon breathes fire)
   1 to 9      views: 1 cockpit, 2 chase, 3 left, 4 front, 5 right,
               6 above, 7 below, 8 fly-by, 9 orbit
   R           realistic flight on / off
+  D           swap the aeroplane for the dragon (throttle right down to hover)
   Enter       restart
 
 Sound starts with the first key press.
