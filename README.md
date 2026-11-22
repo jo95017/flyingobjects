@@ -31,6 +31,7 @@ Open <http://127.0.0.1:8765/> in a desktop browser with WebGL 2.
 | 8 | Fly-by: a fixed spectator the aeroplane passes |
 | 9 | Orbit |
 | R | Realistic flight on / off (arcade is the default) |
+| D | Swap the aeroplane for the green dragon and back (so far the dragon flies, sounds and shoots like the aeroplane) |
 | Enter | Restart |
 
 The engine, guns and balloon pops have synthesised sound, which starts on the
@@ -88,10 +89,11 @@ need Blender 5.x, plus Python 3 with numpy and Pillow:
 python3 tools/terrain.py                  # heightmap, colour map, tree and house positions
 npm run serve &                           # the dial baker loads src/dials.js through the server
 node tools/bake-dials.mjs                 # cockpit dial and gunsight textures
-blender -b -P tools/build_assets.py       # aeroplane, balloons, props, sky; target renders
+blender -b -P tools/build_assets.py       # aeroplane, dragon, balloons, props, sky; target renders
 ```
 
-`build_assets.py -- --no-render` skips the reference renders.
+`build_assets.py -- --no-render` skips the reference renders; `-- --dragon-only` rebuilds just
+`dragon.glb` and its two reference renders. `?vehicle=dragon` starts the game on the dragon.
 
 ## Tests
 

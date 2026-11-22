@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-22 (dragon model)
+- Green cartoon dragon model (`dragon.glb`) with wings hinged at the shoulders.
+- D swaps between the aeroplane and the dragon; the dragon's wings flap.
+  Its own flight model, sound and fire breath are still to come.
+
 ## 2026-11-21 (low detail, Pi package)
 - `?quality=low`: trees within 1.5 km, simpler broadleaf, coarser terrain,
   no shadows or MSAA, 0.75x resolution. FPS shown in the HUD.

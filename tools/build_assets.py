@@ -2,11 +2,12 @@
 
 Run after tools/terrain.py and tools/bake-dials.mjs:
 
-    blender -b -P tools/build_assets.py -- [--no-render] [--quick]
+    blender -b -P tools/build_assets.py -- [--no-render] [--quick] [--dragon-only]
 
-Writes assets/models/{plane,balloons,props}.glb, assets/sky.hdr,
-assets/world.json, and (unless --no-render) .dream-loop/target_chase.png and
-.dream-loop/target_cockpit.png.
+Writes assets/models/{plane,balloons,props,dragon}.glb, assets/sky.hdr,
+assets/world.json, and (unless --no-render) .dream-loop/target_{chase,cockpit}.png
+and .dream-loop/target_dragon_{chase,side}.png. --dragon-only writes just dragon.glb
+and the two dragon targets.
 
 Blender axes: x east, y north, z up; aeroplane and animals face -Y.
 Three.js axes after glTF export: (x, z, -y).
@@ -26,6 +27,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 RENDER = "--no-render" not in ARGS
 QUICK = "--quick" in ARGS
+DRAGON_ONLY = "--dragon-only" in ARGS     # only dragon.glb and the dragon targets
 
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import terrain as T  # noqa: E402
@@ -137,9 +139,11 @@ def catmull(points, n):
 
 
 def tube(name, pts, radius, mat, sides=8, closed=False):
+    """Tube through `pts`; `radius` is a number or one radius per point (for tapers)."""
     pts = [Vector(p) for p in pts]
     verts, faces = [], []
     n = len(pts)
+    radii = [float(r) for r in radius] if hasattr(radius, "__len__") else [float(radius)] * n
     for i, p in enumerate(pts):
         a = pts[(i + 1) % n] if closed else pts[min(i + 1, n - 1)]
         b = pts[(i - 1) % n] if closed else pts[max(i - 1, 0)]
@@ -148,7 +152,7 @@ def tube(name, pts, radius, mat, sides=8, closed=False):
         bin_ = t.cross(nrm)
         for k in range(sides):
             ang = 2 * math.pi * k / sides
-            verts.append(p + radius * (math.cos(ang) * nrm + math.sin(ang) * bin_))
+            verts.append(p + radii[i] * (math.cos(ang) * nrm + math.sin(ang) * bin_))
     for i in range(n if closed else n - 1):
         j = (i + 1) % n
         for k in range(sides):
@@ -820,6 +824,288 @@ def balloon(name, spec, m_shared):
     return parent_all(f"Balloon_{name}", parts), spheres
 
 
+# ---------------------------------------------------------------- dragon
+#
+# A friendly green dragon, the alternative to the aeroplane. Same axes (faces -Y, z up,
+# origin near the centre of lift). Node layout in dragon.glb:
+#   Dragon
+#     DragonBody   meshes that never move relative to each other
+#     WingL, WingR empties at the shoulder hinges; the game flaps them about local forward
+#     Mouth        empty where the flames come out
+
+DRAGON_SHOULDER = (0.55, -0.55, 0.75)          # left shoulder, Blender model space
+HEAD_CENTRE, HEAD_SCALE = Vector((0.0, -3.1, 1.55)), 1.3   # the head is drawn at 1.3x about here
+MB_REACH = 0.62                                 # metaball surface radius / element radius
+
+
+def _hp(p):
+    """Head-space point (designed at scale 1) to model space."""
+    return HEAD_CENTRE + HEAD_SCALE * (Vector(p) - HEAD_CENTRE)
+
+
+def _hs(semi):
+    return tuple(HEAD_SCALE * v for v in semi)
+
+
+def _smoothstep(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3 - 2 * t)
+
+
+def _blob(mb, co, semi):
+    """Metaball ellipsoid whose surface sits roughly at the given semi-axes."""
+    el = mb.elements.new(type="ELLIPSOID")
+    el.co = co
+    el.radius = 1.0 / MB_REACH
+    el.size_x, el.size_y, el.size_z = semi
+
+
+def _chain(mb, pts, semis, n):
+    """Blobs along a Catmull-Rom spline with semi-axes interpolated from `semis`."""
+    path = catmull(pts, n)
+    s = np.asarray(semis, float)
+    for i, p in enumerate(path):
+        t = i / (n - 1) * (len(s) - 1)
+        k = min(int(t), len(s) - 2)
+        semi = s[k] + (s[k + 1] - s[k]) * (t - k)
+        _blob(mb, tuple(p), tuple(semi))
+
+
+DRAGON_TAIL = [(0, 1.9, 0.02), (0, 2.9, -0.04), (0, 3.8, 0.08), (0, 4.6, 0.28), (0, 5.25, 0.42)]
+
+
+def dragon_body_mesh(m):
+    mb = bpy.data.metaballs.new("MBDragon")
+    mb.resolution = mb.render_resolution = 0.07
+    mb.threshold = 0.6
+    mb_obj = link(bpy.data.objects.new("MBDragon", mb))
+    _blob(mb, (0, -0.3, 0.1), (1.1, 1.1, 0.95))               # chest, the widest part
+    _blob(mb, (0, 0.95, -0.05), (0.95, 1.15, 0.82))           # hips and belly
+    _chain(mb, [(0, -1.25, 0.5), (0, -1.85, 0.85), (0, -2.35, 1.2), (0, -2.65, 1.42)],
+           [(0.58, 0.55, 0.58), (0.46, 0.46, 0.46)], 7)         # neck
+    _blob(mb, _hp((0, -3.08, 1.64)), _hs((0.72, 0.72, 0.64)))  # cranium
+    _blob(mb, _hp((0, -3.78, 1.47)), _hs((0.5, 0.64, 0.38)))   # snout
+    _blob(mb, _hp((0, -3.62, 1.2)), _hs((0.4, 0.58, 0.24)))    # jaw
+    for sx in (-1, 1):
+        _blob(mb, _hp((sx * 0.38, -3.32, 1.36)), _hs((0.28, 0.3, 0.28)))  # cheeks
+        _blob(mb, _hp((sx * 0.3, -3.3, 1.98)), _hs((0.24, 0.26, 0.14)))   # brows
+        _blob(mb, (sx * 0.72, 1.3, -0.45), (0.46, 0.62, 0.56))   # thighs
+        _chain(mb, [(sx * 0.72, 1.6, -0.8), (sx * 0.72, 2.05, -0.9), (sx * 0.72, 2.45, -0.88)],
+               [(0.33, 0.33, 0.33), (0.24, 0.24, 0.21)], 4)      # shins, tucked back
+        _blob(mb, (sx * 0.72, 2.62, -0.86), (0.3, 0.38, 0.18))  # feet
+        _chain(mb, [(sx * 0.6, -0.6, -0.5), (sx * 0.58, -0.85, -0.85), (sx * 0.55, -1.25, -0.95)],
+               [(0.28, 0.28, 0.28), (0.21, 0.21, 0.19)], 4)      # arms, folded
+    _chain(mb, DRAGON_TAIL, [(0.66, 0.66, 0.6), (0.46, 0.46, 0.42), (0.32, 0.32, 0.29), (0.22, 0.22, 0.2), (0.15, 0.15, 0.14)], 34)
+    body = to_mesh(mb_obj, 16000)
+    body.name = "DragonSkin"
+    body.data.materials.clear()
+    body.data.materials.append(m["skin"])
+
+    # Colour: green back, pale yellow belly, darker along the spine.
+    me = body.data
+    nz = np.array([v.normal.z for v in me.vertices])
+    green, belly, dark = (np.array(lin(c)) for c in ("#46b83c", "#f6df7c", "#2e8a32"))
+    b = _smoothstep(0.0, -0.5, nz)[:, None]
+    d = _smoothstep(0.45, 0.95, nz)[:, None]
+    col = green * (1 - d) + dark * d
+    col = col * (1 - b) + belly * b
+    attr = me.color_attributes.new("tint", "FLOAT_COLOR", "POINT")
+    attr.data.foreach_set("color", np.column_stack([col, np.ones(len(col))]).astype(np.float32).ravel())
+    return body
+
+
+def _cone(name, base, tip, r, mat, sides=8, blunt=0.03):
+    """Tapered cone; `blunt` > 0.1 adds a rounded cap of that fraction of the base radius."""
+    pts = [Vector(base).lerp(Vector(tip), t) for t in (0.0, 0.35, 0.7, 1.0)]
+    cone = tube(name, pts, [r, r * (0.72 + 0.2 * blunt), r * (0.4 + 0.5 * blunt), r * blunt], mat, sides=sides)
+    if blunt <= 0.1:
+        return [cone]
+    rc = r * blunt
+    return [cone, uv_sphere(f"{name}Cap", Vector(tip), (rc, rc, rc), mat, seg=sides, rings=6)]
+
+
+def _spade(m):
+    """Flat arrowhead at the tail tip, lying in the horizontal plane."""
+    tip = Vector(DRAGON_TAIL[-1]) + Vector((0, -0.15, -0.02))
+    size = 1.3
+    outline = [(0.0, 0.0), (0.2, 0.02), (0.55, 0.3), (0.32, 0.62), (0.0, 1.0), (-0.32, 0.62), (-0.55, 0.3), (-0.2, 0.02)]
+    k = len(outline)
+    ring = catmull(outline[-1:] + outline + outline[:2], 12 * (k + 2))
+    pts = ring[12:12 * (k + 1)] * size             # one closed lap with smooth tangents at the seam
+    n = len(pts)
+    verts = []
+    for scale, dz in ((1.0, 0.0), (0.6, 0.12), (0.6, -0.12)):
+        for x, y in pts:
+            verts.append(tip + Vector((x * scale, 0.4 + (y - 0.4) * scale, dz)))
+    centre_top, centre_bot = len(verts), len(verts) + 1
+    verts += [tip + Vector((0, 0.45, 0.15)), tip + Vector((0, 0.45, -0.15))]
+    faces = []
+    for j in range(n):
+        j2 = (j + 1) % n
+        faces.append((j, j2, n + j2, n + j))                    # top bevel
+        faces.append((2 * n + j, 2 * n + j2, j2, j))            # bottom bevel
+        faces.append((n + j, n + j2, centre_top))
+        faces.append((2 * n + j2, 2 * n + j, centre_bot))
+    return mesh_obj("DragonSpade", verts, faces, [m["spike"]])
+
+
+def _surface_down(obj, x, y):
+    ok, loc, nrm, _ = obj.ray_cast(Vector((x, y, 6.0)), Vector((0, 0, -1)))
+    if not ok:
+        raise RuntimeError(f"dragon spine raycast missed at y={y}")
+    return loc, nrm
+
+
+def dragon_body(m, shared):
+    """Returns the body group and the mouth position (front of the snout, at the smile)."""
+    skin = dragon_body_mesh(m)
+    bpy.context.view_layer.update()
+    parts = [skin]
+
+    # Blunt spines along the back, biggest over the shoulders.
+    for k, y in enumerate(np.linspace(-2.2, 4.7, 10)):
+        loc, nrm = _surface_down(skin, 0.0, float(y))
+        size = 0.42 * math.exp(-((y - 0.0) / 3.2) ** 2) + 0.14
+        tip = loc + (nrm + Vector((0, 0.6, 0))).normalized() * size * 1.15
+        parts += _cone(f"DragonSpine{k}", loc - nrm * 0.12, tip, size * 0.7, m["spike"], sides=12, blunt=0.22)
+    parts.append(_spade(m))
+
+    for sx in (-1, 1):
+        side = "L" if sx > 0 else "R"
+        # Short, stout horns curving back from above the brows.
+        horn = catmull([_hp((sx * 0.3, -2.98, 1.98)), _hp((sx * 0.4, -2.7, 2.3)), _hp((sx * 0.5, -2.35, 2.45))], 10)
+        parts.append(tube(f"DragonHorn{side}", horn, np.linspace(0.2, 0.06, 10), m["horn"], sides=12))
+        parts.append(uv_sphere(f"DragonHornTip{side}", horn[-1], (0.06, 0.06, 0.06), m["horn"], seg=12, rings=6))
+        # Big eyes set high and wide so they show from behind: white, amber iris, pupil, glint.
+        loc, nrm = surface_hit(skin, _hp((0, -3.15, 1.75)), (sx * 0.75, -0.55, 0.5))
+        # Mostly sunk into the head: the white stands about half its radius proud of the skin.
+        centre = loc - nrm * 0.15
+        parts.append(uv_sphere(f"DragonEyeWhite{side}", centre, (0.3, 0.3, 0.3), shared["eyewhite"], seg=24, rings=14))
+        look = (nrm + Vector((0, -0.6, -0.15))).normalized()      # gaze forward rather than up and out
+        iris = centre + look * 0.22
+        parts.append(uv_sphere(f"DragonIris{side}", iris, (0.13, 0.13, 0.13), m["iris"], seg=18, rings=10))
+        parts.append(uv_sphere(f"DragonPupil{side}", centre + look * 0.29, (0.075, 0.075, 0.075), shared["pupil"], seg=14, rings=8))
+        parts.append(uv_sphere(f"DragonGlint{side}", centre + look * 0.34 + Vector((0, 0, 0.05)), (0.032, 0.032, 0.032),
+                               shared["eyewhite"], seg=8, rings=6))
+        # Nostrils and rosy cheeks.
+        loc, nrm = surface_hit(skin, _hp((0, -3.8, 1.5)), (sx * 0.28, -0.85, 0.45))
+        parts.append(uv_sphere(f"DragonNostril{side}", loc, (0.1, 0.1, 0.07), m["mouth"], seg=12, rings=8))
+        loc, nrm = surface_hit(skin, _hp((0, -3.4, 1.38)), (sx * 0.85, -0.45, -0.05))
+        parts.append(uv_sphere(f"DragonBlush{side}", loc - nrm * 0.03, (0.07, 0.2, 0.15), m["blush"], seg=16, rings=8))
+        # Claws on the feet and hands.
+        for j, dx in enumerate((-0.14, 0.0, 0.14)):
+            base = Vector((sx * 0.72 + dx, 2.95, -0.9))
+            parts += _cone(f"DragonToe{side}{j}", base, base + Vector((0, 0.22, -0.05)), 0.07, m["horn"], sides=8)
+            hand = Vector((sx * 0.55 + dx * 0.8, -1.5, -1.02))
+            parts += _cone(f"DragonFinger{side}{j}", hand, hand + Vector((0, -0.16, -0.08)), 0.055, m["horn"], sides=8)
+
+    # Upturned smile along the jaw line.
+    smile = catmull([(0.38, -3.36, 1.36), (0.3, -3.85, 1.27), (0.0, -4.23, 1.25), (-0.3, -3.85, 1.27), (-0.38, -3.36, 1.36)], 24)
+    fixed = []
+    for p in smile:
+        d = Vector((p[0] * 1.6, -0.6, 0.0))
+        loc, _ = surface_hit(skin, _hp((0, -3.6, p[2])), d if d.length > 0.01 else (0, -1, 0))
+        fixed.append(loc)
+    parts.append(tube("DragonSmile", fixed, 0.035, m["mouth"], sides=6))
+    mouth, _ = surface_hit(skin, _hp((0, -3.6, 1.28)), (0, -1, 0))
+    return parent_all("DragonBody", parts), mouth
+
+
+def _scallop(a, b, w, depth, n):
+    """Points from a to b, bowed towards w by `depth` of the way at the middle."""
+    a, b, w = Vector(a), Vector(b), Vector(w)
+    out = []
+    for t in np.linspace(0, 1, n):
+        p = a.lerp(b, t)
+        out.append(p.lerp(w, depth * math.sin(math.pi * t)))
+    return out
+
+
+def _membrane(apex, edge, sag, rows):
+    """Fan of quads from `apex` out to the `edge` polyline, sagging down between the bones."""
+    verts, faces = [], []
+    n = len(edge)
+    for i in range(rows + 1):
+        u = i / rows
+        for j, e in enumerate(edge):
+            p = Vector(apex).lerp(e, u)
+            p.z -= sag * u * math.sin(math.pi * j / (n - 1))
+            verts.append(p)
+    for i in range(rows):
+        for j in range(n - 1):
+            a = i * n + j
+            faces.append((a, a + 1, a + n + 1, a + n))
+    return verts, faces
+
+
+def dragon_wing(m, sx):
+    """Wing in hinge space (origin at the shoulder), built for the left side and mirrored."""
+    S = Vector((0, 0, 0))
+    E = Vector((1.6, 0.4, 0.3))                  # elbow
+    W = Vector((3.3, -0.35, 0.72))               # wrist
+    tips = [Vector(t) for t in ((6.5, 0.7, 0.35), (5.9, 2.55, 0.02), (4.4, 3.6, -0.16), (2.6, 3.5, -0.3))]
+    R = Vector((0.15, 2.1, -0.62))               # where the membrane meets the flank
+
+    parts = []
+    verts, faces = [], []
+    panels = [(W, _scallop(tips[0], tips[1], W, 0.28, 12)),
+              (W, _scallop(tips[1], tips[2], W, 0.28, 12)),
+              (W, _scallop(tips[2], tips[3], W, 0.28, 12)),
+              (W, _scallop(tips[3], R, W, 0.16, 12)[:-1] + [R + (S - R) * t for t in np.linspace(0, 1, 6)]
+               + [S.lerp(E, t) for t in np.linspace(0.2, 1, 4)])]
+    for apex, edge in panels:
+        v, f = _membrane(apex, edge, 0.22, 8)
+        base = len(verts)
+        verts += v
+        faces += [tuple(base + i for i in q) for q in f]
+
+    bones = [("Humerus", [S, S.lerp(E, 0.5) + Vector((0, 0, 0.12)), E], (0.2, 0.16, 0.13)),
+             ("Forearm", [E, E.lerp(W, 0.5) + Vector((0, -0.12, 0.08)), W], (0.13, 0.11, 0.09))]
+    bones += [(f"Finger{k}", [W, W.lerp(t, 0.5) + Vector((0, -0.06, 0.06)), t], (0.12, 0.08, 0.035))
+              for k, t in enumerate(tips)]
+
+    def mirror(v):
+        return Vector((sx * v.x, v.y, v.z))
+
+    vm = [mirror(v) for v in verts]
+    fm = faces if sx > 0 else [tuple(reversed(f)) for f in faces]
+    side = "L" if sx > 0 else "R"
+    parts.append(mesh_obj(f"DragonMembrane{side}", vm, fm, [m["membrane"]]))
+    for name, pts, radii in bones:
+        path = catmull([mirror(p) for p in pts], 9)
+        r = np.interp(np.linspace(0, 2, 9), [0, 1, 2], radii)
+        parts.append(tube(f"Dragon{name}{side}", path, r, m["bone"], sides=10))
+    parts.append(uv_sphere(f"DragonShoulder{side}", (0, 0, 0), (0.3, 0.34, 0.3), m["bone"], seg=16, rings=10))
+    parts.append(uv_sphere(f"DragonElbow{side}", mirror(E), (0.15, 0.15, 0.15), m["bone"], seg=12, rings=8))
+    parts.append(uv_sphere(f"DragonWrist{side}", mirror(W), (0.11, 0.11, 0.11), m["bone"], seg=12, rings=8))
+    parts += _cone(f"DragonThumb{side}", mirror(W), mirror(W + Vector((0.05, -0.32, 0.12))), 0.08, m["horn"], sides=8)
+
+    hinge = link(bpy.data.objects.new(f"Wing{side}", None))
+    hinge.location = (sx * DRAGON_SHOULDER[0], DRAGON_SHOULDER[1], DRAGON_SHOULDER[2])
+    for p in parts:
+        p.parent = hinge
+    return hinge
+
+
+def dragon(shared):
+    m = {"skin": material("DragonSkin", "#ffffff", rough=0.42, coat=0.25, vcol="tint"),
+         "membrane": material("DragonMembrane", "#c2e86c", rough=0.6, double=True),
+         "bone": material("DragonBone", "#3a9a38", rough=0.45, coat=0.2),
+         "spike": material("DragonSpike", "#f39a2a", rough=0.4, coat=0.3),
+         "horn": material("DragonHorn", "#f3e6c4", rough=0.35, coat=0.3),
+         "iris": material("DragonIris", "#e8a51c", rough=0.15, coat=0.8),
+         "mouth": material("DragonMouth", "#5a1a16", rough=0.6),
+         "blush": material("DragonBlush", "#ff8f8a", rough=0.5)}
+    body, mouth_pos = dragon_body(m, shared)
+    wings = [dragon_wing(m, 1), dragon_wing(m, -1)]
+    mouth = link(bpy.data.objects.new("Mouth", None))
+    mouth.location = mouth_pos
+    root = link(bpy.data.objects.new("Dragon", None))
+    for o in [body, mouth] + wings:
+        o.parent = root
+    return root
+
+
 # ---------------------------------------------------------------- props
 
 def conifer(m):
@@ -931,6 +1217,13 @@ def camera_pose(view, pose):
         up = u * math.cos(pitch) - f * math.sin(pitch)
         right = np.cross(up, back)
         return np.column_stack([right, up, back]), eye
+    if view == "side":                                   # views.js view 3, from the left
+        ff = np.array([f[0], 0.0, f[2]])
+        ff /= np.linalg.norm(ff)
+        right = np.cross(ff, np.array([0, 1.0, 0]))
+        right /= np.linalg.norm(right)
+        eye = P - right * 24.0 + np.array([0, 2.0, 0]) - ff * 2.0
+        return look_matrix(eye, P), eye
     raise ValueError(view)
 
 
@@ -1220,7 +1513,8 @@ def main():
     os.makedirs(DREAM, exist_ok=True)
 
     plane, plane_mats = aeroplane()
-    export_glb(os.path.join(ASSETS, "models", "plane.glb"), [plane])
+    if not DRAGON_ONLY:
+        export_glb(os.path.join(ASSETS, "models", "plane.glb"), [plane])
 
     shared = {"eyewhite": material("EyeWhite", "#ffffff", rough=0.15, coat=0.5),
               "pupil": material("Pupil", "#101014", rough=0.1, coat=0.8),
@@ -1233,7 +1527,10 @@ def main():
         hit[name] = spheres
     for root in balloons.values():
         root.location = (0, 0, 0)
-    export_glb(os.path.join(ASSETS, "models", "balloons.glb"), list(balloons.values()))
+    if not DRAGON_ONLY:
+        export_glb(os.path.join(ASSETS, "models", "balloons.glb"), list(balloons.values()))
+    drag = dragon(shared)
+    export_glb(os.path.join(ASSETS, "models", "dragon.glb"), [drag])
 
     pm = {"bark": material("Bark", "#5b4330", rough=0.9),
           "needles": material("Needles", "#2f5a2c", rough=0.85, vcol="tint"),
@@ -1242,7 +1539,8 @@ def main():
           "roof": material("Roof", "#b8503a", rough=0.75, vcol="tint"),
           "brick": material("Brick", "#8a4a36", rough=0.9)}
     props = [conifer(pm), broadleaf(pm), house(pm), broadleaf_low(pm)]
-    export_glb(os.path.join(ASSETS, "models", "props.glb"), props)
+    if not DRAGON_ONLY:
+        export_glb(os.path.join(ASSETS, "models", "props.glb"), props)
 
     # ---- world description shared with the game
     pose_chase = {"pos": (-560.0, -1900.0, 330.0), "heading": 14.0, "pitch": 2.0, "bank": 14.0}
@@ -1290,8 +1588,9 @@ def main():
                      for ident, model, pos, yaw_deg in placed],
         "poses": {"chase": pose_chase, "cockpit": pose_cockpit},
     }
-    with open(os.path.join(ASSETS, "world.json"), "w") as f:
-        json.dump(world, f, indent=1)
+    if not DRAGON_ONLY:
+        with open(os.path.join(ASSETS, "world.json"), "w") as f:
+            json.dump(world, f, indent=1)
 
     # ---- scene for the renders
     scene = bpy.context.scene
@@ -1306,13 +1605,16 @@ def main():
     scene.camera = pano
     for o in list(plane.children_recursive) + [plane] + [c for r in balloons.values() for c in [r] + list(r.children_recursive)] + props:
         o.hide_render = True
+    for o in [drag] + list(drag.children_recursive):
+        o.hide_render = True
     scene.render.engine = "CYCLES"
     scene.cycles.samples = 16
     scene.render.resolution_x, scene.render.resolution_y = 2048, 1024
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "HDR"
     scene.render.filepath = os.path.join(ASSETS, "sky.hdr")
-    bpy.ops.render.render(write_still=True)
+    if not DRAGON_ONLY:
+        bpy.ops.render.render(write_still=True)
     render_settings(scene)
 
     if not RENDER:
@@ -1364,11 +1666,24 @@ def main():
 
     cam = link(bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera")))
     scene.camera = cam
-    for view, pose, fov in (("chase", pose_chase, FOV_CHASE), ("cockpit", pose_cockpit, FOV_COCKPIT)):
+    for view, pose, fov in (() if DRAGON_ONLY else (("chase", pose_chase, FOV_CHASE), ("cockpit", pose_cockpit, FOV_COCKPIT))):
         plane.matrix_world = to_blender_object(plane_rotation(pose), three_pos(pose["pos"]), False)
         plane_mats["blur"].node_tree.nodes["Principled BSDF"].inputs["Alpha"].default_value = 0.14
         set_camera(cam, view, pose, fov)
         scene.render.filepath = os.path.join(DREAM, f"target_{view}.png")
+        bpy.ops.render.render(write_still=True)
+        print("rendered", scene.render.filepath)
+
+
+    # Dragon targets: plane hidden, dragon at the chase pose, wings at rest.
+    for o in [plane] + list(plane.children_recursive):
+        o.hide_render = True
+    for o in [drag] + list(drag.children_recursive):
+        o.hide_render = False
+    drag.matrix_world = to_blender_object(plane_rotation(pose_chase), three_pos(pose_chase["pos"]), False)
+    for view, fov in (("chase", FOV_CHASE), ("side", 50.0)):
+        set_camera(cam, view, pose_chase, fov)
+        scene.render.filepath = os.path.join(DREAM, f"target_dragon_{view}.png")
         bpy.ops.render.render(write_still=True)
         print("rendered", scene.render.filepath)
 

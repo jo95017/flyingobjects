@@ -1,6 +1,6 @@
 // Balloon Patrol: entry point, render loop, input and HUD.
 // URL flags: ?pose=chase|cockpit freezes the sim at a dream-loop target pose; ?clean hides the HUD;
-// ?quality=low for small GPUs such as the Raspberry Pi 5.
+// ?quality=low for small GPUs such as the Raspberry Pi 5; ?vehicle=dragon starts on the dragon.
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -15,11 +15,14 @@ import { DIAL_NAMES, drawDial } from './dials.js';
 import { Audio } from './audio.js';
 import { Minimap } from './minimap.js';
 import { mergeByMaterial } from './merge.js';
+import { DragonModel } from './dragon.js';
 
 const params = new URLSearchParams(location.search);
 const POSE = params.get('pose');
 if (POSE && !['chase', 'cockpit'].includes(POSE)) throw new Error(`unknown pose ${POSE}`);
 if (params.has('clean')) document.body.classList.add('clean');
+const VEHICLE = params.get('vehicle') ?? 'plane';
+if (!['plane', 'dragon'].includes(VEHICLE)) throw new Error(`unknown vehicle ${VEHICLE}`);
 
 const QUALITY = {
   high: {
@@ -67,8 +70,8 @@ window.addEventListener('resize', resize);
 resize();
 
 const loader = new GLTFLoader();
-const [planeGltf, balloonsGltf, propsGltf] = await Promise.all(
-  ['plane', 'balloons', 'props'].map((n) => loader.loadAsync(`assets/models/${n}.glb`)));
+const [planeGltf, balloonsGltf, propsGltf, dragonGltf] = await Promise.all(
+  ['plane', 'balloons', 'props', 'dragon'].map((n) => loader.loadAsync(`assets/models/${n}.glb`)));
 
 const env = await buildWorld(scene, renderer, propsGltf.scene, quality);
 const { world, heightfield } = env;
@@ -110,6 +113,18 @@ for (const name of DIAL_NAMES) {
   if (!dialCanvases[name]) throw new Error(`plane.glb is missing dial ${name}`);
 }
 
+// ---- dragon (D swaps between the two)
+const dragon = new DragonModel(dragonGltf.scene);
+scene.add(dragon.root);
+let isDragon = VEHICLE === 'dragon';
+let flapPhase = 0;
+const FLAP_HZ = 1.2;
+function showVehicle() {
+  plane.visible = !isDragon;
+  dragon.root.visible = isDragon;
+}
+showVehicle();
+
 const audio = new Audio();
 const combat = new Combat(scene, balloonsGltf.scene, world, audio, { debris: quality.debris });
 const views = new Views(camera, world);
@@ -143,6 +158,10 @@ window.addEventListener('keydown', (e) => {
   const digit = /^Digit([1-9])$/.exec(e.code) || /^Numpad([1-9])$/.exec(e.code);
   if (digit) views.set(Number(digit[1]));
   if (e.code === 'Enter' || e.code === 'NumpadEnter') reset();
+  if (e.code === 'KeyD' && !e.repeat) {
+    isDragon = !isDragon;
+    showVehicle();
+  }
   if (e.code === 'KeyR' && !e.repeat) {
     realistic = !realistic;
     setRealistic(flight, realistic);
@@ -187,8 +206,13 @@ function frame() {
   }
   combat.update(dt, time, frozen, groundAt);
 
-  plane.position.copy(flight.pos);
-  plane.quaternion.copy(flight.quat);
+  const body = isDragon ? dragon.root : plane;
+  body.position.copy(flight.pos);
+  body.quaternion.copy(flight.quat);
+  if (isDragon) {
+    if (!frozen) flapPhase = (flapPhase + dt * 2 * Math.PI * FLAP_HZ) % (2 * Math.PI);
+    dragon.setFlap(flapPhase);
+  }
   views.update(flight, dt, groundAt);
   env.followSun(flight.pos);
   env.cullScatter(camera.position);
@@ -246,6 +270,7 @@ window.__game = {
   get combat() { return combat; },
   get audio() { return audio; },
   get realistic() { return realistic; },
+  get isDragon() { return isDragon; },
   quality: qualityName,
   get views() { return views; },
   renderer, scene, camera, poseQuat,
