@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-05 (Pi launcher)
+- `start.sh` runs Chromium with its own profile, so the game starts even when
+  Chromium is already open.
+
 ## 2026-11-22 (dragon model)
 - Green cartoon dragon model (`dragon.glb`) with wings hinged at the shoulders.
 - D swaps between the aeroplane and the dragon; the dragon's wings flap.

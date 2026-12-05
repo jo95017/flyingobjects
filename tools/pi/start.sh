@@ -23,5 +23,9 @@ SERVER=$!
 trap 'kill "$SERVER" 2>/dev/null' EXIT INT TERM
 sleep 1
 
-"$BROWSER" --start-fullscreen --ignore-gpu-blocklist --autoplay-policy=no-user-gesture-required \
+# A profile of its own makes this a separate Chromium instance, so it works
+# (and the script waits for it) even when Chromium is already open.
+"$BROWSER" --user-data-dir="$PWD/.chromium-profile" \
+  --no-first-run --no-default-browser-check \
+  --start-fullscreen --ignore-gpu-blocklist --autoplay-policy=no-user-gesture-required \
   "http://127.0.0.1:$PORT/index.html?quality=$QUALITY"

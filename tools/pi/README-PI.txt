@@ -15,8 +15,9 @@ already included. Nothing needs installing or compiling.
        ./start.sh          (low detail, the default)
        ./start.sh high     (full detail, probably too slow on a Pi)
 
-   Chromium opens full screen. Press F11 to leave full screen; closing the
-   browser stops the game.
+   Chromium opens full screen in a window of its own, even if Chromium is
+   already open. Press F11 to leave full screen; closing that window stops
+   the game.
 
 3. The HUD shows the frame rate (FPS). 30 or more plays smoothly.
 
