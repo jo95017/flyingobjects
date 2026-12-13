@@ -1287,12 +1287,43 @@ def cobra_gun(m):
     return parts
 
 
+COBRA_CABIN = (-3.92, -1.15)    # cockpit openings along y: the inner shell and bulkheads span this
+
+
 def cobra_cockpit(m):
-    """Tub, seats and crew seen through the glazing: gunner in front, pilot behind and higher."""
-    parts = []
-    for name, y0, y1 in (("Front", -3.75, -2.55), ("Rear", -2.45, -1.25)):
-        top = cobra_glass_floor(0.5 * (y0 + y1)) - 0.03
-        parts.append(box(f"CobraTub{name}", (0, 0.5 * (y0 + y1), 0.5 * (top - 0.3)), (0.94, y1 - y0, top + 0.3), m["interior"]))
+    """Cabin seen through the glazing and from the gunner's seat: inner walls below the glass,
+    bulkheads closing off the nose and the bay behind the pilot, a glareshield and panel in
+    front of each crewman, seats, and the crew (gunner in front, pilot behind and higher)."""
+    rows = [r for r in catmull(COBRA_FUSE, 400) if COBRA_CABIN[0] <= r[0] <= COBRA_CABIN[1]]
+    seg = 40
+    unit = section(2.4, 0.3, seg)
+    def ring(r, k=0.985):   # just inside the skin, so no sight line slips between the two
+        return [(k * r[3] * ux, r[0], 0.5 * (r[1] + r[2]) + k * 0.5 * (r[1] - r[2]) * uz) for ux, uz in unit]
+
+    verts, faces = [], []
+    for r in rows:
+        verts += ring(r)
+    for i in range(len(rows) - 1):
+        for k in range(seg):
+            q = (i * seg + k, (i + 1) * seg + k, (i + 1) * seg + (k + 1) % seg, i * seg + (k + 1) % seg)
+            yc = 0.5 * (rows[i][0] + rows[i + 1][0])
+            if min(verts[j][2] for j in q) < cobra_glass_floor(yc) + 0.02:   # walls reach the glazing
+                faces.append(q)
+    parts = [mesh_obj("CobraCabinShell", verts, faces, [m["interior"]])]
+    # The front bulkhead closes the whole section: a sight line that misses the windscreen
+    # would otherwise run on into the hollow nose, whose skin is invisible from inside.
+    front = ring(rows[0], 1.0)
+    rear = [p for p in ring(rows[-1]) if p[2] < cobra_glass_floor(rows[-1][0]) + 0.02]
+    for name, pts in (("Front", front), ("Rear", rear)):
+        parts.append(mesh_obj(f"CobraBulkhead{name}", pts, [tuple(range(len(pts)))], [m["interior"]], smooth=False))
+
+    # Glareshield and instrument panel, one per cockpit, just under the glazing line.
+    for name, y in (("Gunner", -3.62), ("Pilot", -2.50)):
+        z = cobra_glass_floor(y)
+        parts.append(box(f"CobraGlareshield{name}", (0, y, z - 0.02), (0.74, 0.30, 0.05), m["panel"]))
+        parts.append(box(f"CobraPanel{name}", (0, y + 0.16, z - 0.20), (0.70, 0.04, 0.34), m["panel"]))
+        for dx in (-0.17, 0.17):
+            parts.append(box(f"CobraScreen{name}{dx}", (dx, y + 0.135, z - 0.19), (0.2, 0.01, 0.16), m["screen"]))
     for name, y, z in (("Gunner", -2.95, 0.55), ("Pilot", -1.75, 0.70)):
         parts.append(box(f"CobraSeat{name}", (0, y + 0.32, z - 0.12), (0.5, 0.12, 0.75), m["interior"]))
         parts.append(uv_sphere(f"CobraHelmet{name}", (0, y + 0.05, z + 0.12), (0.14, 0.15, 0.15), m["helmet"], seg=16, rings=10))
@@ -1306,13 +1337,13 @@ def cobra_frames(m):
     rows = catmull(COBRA_FUSE, 400)
     unit = section(2.4, 0.3, 64)
     bars = []
-    for name, y in (("Windscreen", -3.60), ("Mid", -2.75), ("Rear", -1.20)):
+    for name, y in (("Windscreen", -3.82), ("Mid", -2.75), ("Rear", -1.20)):
         r = rows[int(np.argmin(np.abs(rows[:, 0] - y)))]
         zc, hh = 0.5 * (r[1] + r[2]), 0.5 * (r[1] - r[2])
         floor = cobra_glass_floor(y)
         pts = [(1.01 * r[3] * ux, y, zc + 1.01 * hh * uz) for ux, uz in unit if zc + hh * uz > floor]
         pts.sort(key=lambda p: math.atan2(p[0], p[2] - zc))
-        bars.append(tube(f"CobraFrame{name}", pts, 0.025, m["frame"], sides=6))
+        bars.append(tube(f"CobraFrame{name}", pts, 0.016, m["frame"], sides=8))
     for sx in (-1, 1):   # sill along the bottom of the glazing
         sill = []
         for y in np.linspace(-3.9, -1.15, 24):
@@ -1421,7 +1452,9 @@ def cobra():
     m = {"paint": material("CobraPaint", "#5d6441", rough=0.6),
          "glass": material("CobraGlass", "#24343c", rough=0.04, alpha=0.38, double=True),
          "frame": material("CobraFrame", "#41462f", rough=0.6),
-         "interior": material("CobraInterior", "#2b2e2c", rough=0.8),
+         "interior": material("CobraInterior", "#3a3e3b", rough=0.8, double=True),
+         "panel": material("CobraPanelPaint", "#1d201f", rough=0.7),
+         "screen": material("CobraScreen", "#3dff8a", emit=0.6),
          "helmet": material("CobraHelmet", "#6a6a58", rough=0.5),
          "flightsuit": material("CobraFlightSuit", "#59614a", rough=0.85),
          "metal": material("CobraMetal", "#7a7f82", rough=0.45, metal=0.6),
