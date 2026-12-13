@@ -245,3 +245,26 @@ test('R while on the dragon leaves the hover alone and applies to the aeroplane'
   run(s, { pitch: 0, roll: 0 }, 3);
   assert.equal(s.crashed, false);
 });
+
+import { readFileSync } from 'node:fs';
+
+// glTF node translations straight from the .glb's JSON chunk (model space: x left, y up, z forward).
+function glbNodes(path) {
+  const buf = readFileSync(new URL(path, import.meta.url));
+  const jsonLength = buf.readUInt32LE(12);
+  const gltf = JSON.parse(buf.subarray(20, 20 + jsonLength).toString('utf8'));
+  return new Map(gltf.nodes.map((n) => [n.name, n.translation ?? [0, 0, 0]]));
+}
+
+test('cobra.glb: rotors, muzzles and the tail rotor on the starboard side', () => {
+  const nodes = glbNodes('../assets/models/cobra.glb');
+  for (const name of ['Cobra', 'CobraBody', 'MainRotor', 'TailRotor', 'MainRotorBlur', 'TailRotorBlur',
+    'GunMuzzle', 'RocketL', 'RocketR']) assert.ok(nodes.has(name), `missing ${name}`);
+  // A mirrored model passes every size check, so check the one-sided feature: the AH-1W's
+  // tail rotor is on the right (starboard), which is -x here.
+  assert.ok(nodes.get('TailRotor')[0] < -0.3, `tail rotor x ${nodes.get('TailRotor')[0]}`);
+  assert.ok(nodes.get('TailRotor')[2] < -8, 'tail rotor at the back');
+  assert.ok(nodes.get('MainRotor')[1] > 2, 'main rotor hub above the cabin');
+  assert.ok(nodes.get('GunMuzzle')[2] > 4.5, 'gun points forward from the nose');
+  assert.ok(nodes.get('RocketL')[0] > 0.8 && nodes.get('RocketR')[0] < -0.8, 'rocket pods on their own sides');
+});

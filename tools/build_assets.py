@@ -2,12 +2,12 @@
 
 Run after tools/terrain.py and tools/bake-dials.mjs:
 
-    blender -b -P tools/build_assets.py -- [--no-render] [--quick] [--dragon-only]
+    blender -b -P tools/build_assets.py -- [--no-render] [--quick] [--dragon-only | --cobra-only]
 
-Writes assets/models/{plane,balloons,props,dragon}.glb, assets/sky.hdr,
-assets/world.json, and (unless --no-render) .dream-loop/target_{chase,cockpit}.png
-and .dream-loop/target_dragon_{chase,side}.png. --dragon-only writes just dragon.glb
-and the two dragon targets.
+Writes assets/models/{plane,balloons,props,dragon,cobra}.glb, assets/sky.hdr,
+assets/world.json, and (unless --no-render) .dream-loop/target_{chase,cockpit}.png,
+.dream-loop/target_dragon_{chase,side}.png and .dream-loop/target_cobra_{chase,side}.png.
+--dragon-only writes just dragon.glb and the dragon targets; --cobra-only likewise.
 
 Blender axes: x east, y north, z up; aeroplane and animals face -Y.
 Three.js axes after glTF export: (x, z, -y).
@@ -28,6 +28,8 @@ ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 RENDER = "--no-render" not in ARGS
 QUICK = "--quick" in ARGS
 DRAGON_ONLY = "--dragon-only" in ARGS     # only dragon.glb and the dragon targets
+COBRA_ONLY = "--cobra-only" in ARGS       # only cobra.glb and the cobra targets
+ONLY = DRAGON_ONLY or COBRA_ONLY
 
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import terrain as T  # noqa: E402
@@ -1106,6 +1108,354 @@ def dragon(shared):
     return root
 
 
+# ---------------------------------------------------------------- cobra
+#
+# Bell AH-1W SuperCobra in olive drab (Marine Corps grey is accurate; olive looked better), the third vehicle. Same axes as the
+# aeroplane (faces -Y, z up, +X is the left/port side). Origin on the mast axis, at
+# mid-fuselage height; the skids sit at z = -1.44. Proportions come from the Wikimedia
+# Commons three-view (Bell_AH-1W_SuperCobra_orthographical_image.svg) at 72.8 px/m, set
+# by the 13.89 m main rotor. Node layout in cobra.glb:
+#   Cobra
+#     CobraBody                 meshes that never move relative to each other
+#     MainRotor, TailRotor      empties at the hubs; the game spins them about local z / x
+#     MainRotorBlur, TailRotorBlur   faint discs the game fades in at speed
+#     GunMuzzle, RocketL, RocketR    empties where shots come from
+
+COBRA_HUB = (0.0, 0.0, 2.36)
+COBRA_TAIL_HUB = (-0.53, 8.59, 1.09)      # starboard side of the fin (-X)
+COBRA_ROTOR_R, COBRA_TAIL_R = 6.945, 1.48
+COBRA_POD_X, COBRA_POD_Z, COBRA_POD_Y = 1.06, -0.48, (-0.98, 0.72)
+COBRA_GUN_TIP = (0.0, -5.05, -0.69)
+
+# Fuselage: y, top z, bottom z, half-width. Measured off the side and plan views, except the
+# nose: a smooth ogive like the AH-1G's in place of the AH-1W's sight turret.
+COBRA_FUSE = [
+    (-4.86, -0.10, -0.16, 0.03), (-4.78, 0.02, -0.30, 0.17), (-4.60, 0.12, -0.45, 0.29),
+    (-4.30, 0.20, -0.58, 0.39), (-3.91, 0.27, -0.68, 0.46), (-3.60, 0.53, -0.78, 0.51), (-3.08, 0.96, -0.98, 0.55),
+    (-2.20, 1.02, -1.03, 0.56), (-1.40, 1.04, -1.04, 0.57), (-1.10, 0.90, -1.04, 0.58),
+    (-0.40, 0.86, -1.04, 0.60), (0.80, 0.82, -1.04, 0.60), (1.72, 0.70, -1.03, 0.56),
+    (2.34, 0.45, -0.89, 0.48), (3.12, 0.12, -0.84, 0.36), (4.50, 0.09, -0.74, 0.31),
+    (6.53, 0.04, -0.62, 0.22), (7.50, 0.01, -0.55, 0.16), (8.25, -0.02, -0.42, 0.08),
+]
+COBRA_DOGHOUSE = [  # transmission and engine-top fairing behind the canopy
+    (-1.32, 0.90, 0.55, 0.30), (-1.05, 1.30, 0.55, 0.40), (-0.75, 1.55, 0.55, 0.44),
+    (0.76, 1.58, 0.55, 0.46), (1.31, 1.44, 0.55, 0.44), (1.75, 1.05, 0.55, 0.34), (2.05, 0.75, 0.55, 0.18),
+]
+COBRA_NACELLE_X = 0.47
+COBRA_NACELLE = [  # y, top, bottom, half-width; centred at |x| = COBRA_NACELLE_X
+    (-0.28, 0.66, 0.46, 0.08), (-0.18, 0.90, 0.24, 0.20), (0.05, 1.00, 0.14, 0.25),
+    (1.60, 1.03, 0.12, 0.26), (2.40, 1.00, 0.14, 0.25), (2.66, 0.98, 0.16, 0.24),
+]
+COBRA_EXHAUST = [(2.60, 0.97, 0.17, 0.25), (2.75, 0.97, 0.17, 0.25), (2.92, 0.96, 0.18, 0.24)]
+COBRA_EXHAUST_HOLE = [(2.86, 0.90, 0.24, 0.19), (2.89, 0.90, 0.24, 0.19), (2.925, 0.90, 0.24, 0.19)]
+
+
+def cobra_glass_floor(y):
+    """Lower edge of the canopy glazing: low at the windscreen, rising aft."""
+    return 0.05 + (y + 3.95) / 2.83 * 0.55
+
+
+def section(n_exp, narrow, seg):
+    """Unit superellipse section from the top, round through +x; narrower towards the top."""
+    out = []
+    for k in range(seg):
+        th = 2 * math.pi * k / seg
+        s, c = math.sin(th), math.cos(th)
+        x = math.copysign(abs(s) ** (2 / n_exp), s)
+        z = math.copysign(abs(c) ** (2 / n_exp), c)
+        out.append((x * (1 - narrow * max(z, 0.0) ** 2), z))
+    return out
+
+
+def outward(obj):
+    """Make every face of a closed mesh point outwards."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+    return obj
+
+
+def loft(name, stations, mats, x0=0.0, rings=80, seg=32, n_exp=2.4, narrow=0.3, mat_of=None):
+    """Closed body through (y, z_top, z_bottom, half-width) stations, centred on x = x0."""
+    rows = catmull(stations, rings)
+    unit = section(n_exp, narrow, seg)
+    verts, faces, midx = [], [], []
+    for y, zt, zb, hw in rows:
+        zc, hh = 0.5 * (zt + zb), 0.5 * (zt - zb)
+        verts += [(x0 + hw * ux, y, zc + hh * uz) for ux, uz in unit]
+    for i in range(len(rows) - 1):
+        for k in range(seg):
+            k2 = (k + 1) % seg
+            q = (i * seg + k, i * seg + k2, (i + 1) * seg + k2, (i + 1) * seg + k)
+            faces.append(q)
+            if mat_of:
+                c = np.mean([verts[j] for j in q], axis=0)
+                midx.append(mat_of(*c))
+    faces += [tuple(range(seg)), tuple((len(rows) - 1) * seg + k for k in range(seg))]
+    midx += [0, 0] if mat_of else []
+    return outward(mesh_obj(name, verts, faces, mats, sharp_deg=50, mat_idx=midx or None))
+
+
+def slab(name, le0, le1, chord0, chord1, normal, mat, t0=0.12, t1=0.10):
+    """Straight tapered aerofoil from section 0 to section 1. `chord` is a vector LE -> TE."""
+    n = Vector(normal).normalized()
+    verts, loop_n = [], 0
+    for le, ch, t in ((le0, chord0, t0), (le1, chord1, t1)):
+        le, ch = Vector(le), Vector(ch)
+        loop = naca(t, camber=0.0)
+        loop_n = len(loop)
+        verts += [le + float(xc) * ch + float(zf) * ch.length * n for xc, zf in loop]
+    faces = [(k, (k + 1) % loop_n, loop_n + (k + 1) % loop_n, loop_n + k) for k in range(loop_n)]
+    faces += [tuple(range(loop_n)), tuple(loop_n + k for k in range(loop_n))]
+    return outward(mesh_obj(name, verts, faces, [mat], sharp_deg=40))
+
+
+def cobra_skids(m):
+    parts = []
+    for sx in (-1, 1):
+        x = sx * 0.98
+        path = catmull([(x, -2.98, -1.10), (x, -2.80, -1.31), (x, -2.52, -1.40), (x, -1.0, -1.40),
+                        (x, 0.90, -1.40), (x, 1.06, -1.37)], 30)
+        parts.append(tube(f"CobraSkid{sx}", path, 0.05, m["metal"], sides=10))
+        for end in (path[0], path[-1]):
+            parts.append(uv_sphere(f"CobraSkidCap{sx}{end[1]:.1f}", end, (0.05, 0.05, 0.05), m["metal"], seg=10, rings=6))
+    for y in (-1.45, 0.50):
+        arch = catmull([(-0.98, y, -1.40), (-0.95, y, -1.18), (-0.70, y, -1.00), (0.0, y, -0.99),
+                        (0.70, y, -1.00), (0.95, y, -1.18), (0.98, y, -1.40)], 28)
+        parts.append(tube(f"CobraCrossTube{y}", arch, 0.045, m["metal"], sides=10))
+    return parts
+
+
+def cobra_hellfire(m, x, z, y0=-1.0, length=1.63, r=0.089):
+    tag = f"{x:.2f}{z:.2f}"
+    parts = [tube(f"CobraHellfire{tag}", [(x, y0 + 0.12, z), (x, y0 + length, z)], r, m["missile"], sides=12),
+             uv_sphere(f"CobraHellfireNose{tag}", (x, y0 + 0.12, z), (r, 0.16, r), m["seeker"], seg=12, rings=8),
+             disc(f"CobraHellfireTail{tag}", (x, y0 + length, z), r, (0, 1, 0), m["missile"], seg=12)]
+    parts.append(tube(f"CobraHellfireBand{tag}", [(x, y0 + 0.40, z), (x, y0 + 0.47, z)], r * 1.02, m["band"], sides=12))
+    for k in range(4):
+        a = math.pi / 4 + k * math.pi / 2
+        d = Vector((math.cos(a), 0, math.sin(a)))
+        for yc, span, chord in ((y0 + 0.62, 0.07, 0.30), (y0 + length - 0.12, 0.10, 0.16)):
+            c = Vector((x, yc, z)) + d * (r + span / 2)
+            fin = box(f"CobraHellfireFin{tag}{k}{yc:.2f}", (0, 0, 0), (0.012, chord, span), m["missile"])
+            fin.data.transform(Matrix.Translation(c) @ Matrix.Rotation(-a + math.pi / 2, 4, "Y"))
+            parts.append(fin)
+    return parts
+
+
+def cobra_rocket_pod(m, sx):
+    x, z = sx * COBRA_POD_X, COBRA_POD_Z
+    y0, y1 = COBRA_POD_Y
+    r = 0.205
+    parts = [tube(f"CobraPod{sx}", [(x, y0, z), (x, y1, z)], r, m["pod"], sides=20),
+             tube(f"CobraPodRim{sx}", [(x, y0 - 0.02, z), (x, y0 + 0.06, z)], r * 1.03, m["pod"], sides=20),
+             disc(f"CobraPodFace{sx}", (x, y0 - 0.02, z), r * 1.03, (0, -1, 0), m["podface"], seg=20)]
+    rear = [(x, y1 + t * 0.26, z) for t in np.linspace(0, 1, 5)]
+    parts.append(tube(f"CobraPodFairing{sx}", rear, [r * math.sqrt(max(1 - t * t, 0.02)) for t in np.linspace(0, 1, 5)],
+                      m["pod"], sides=20))
+    holes = [(0.0, 0.0)] + [(0.07 * math.cos(a), 0.07 * math.sin(a)) for a in np.linspace(0, 2 * math.pi, 7)[:-1]]
+    holes += [(0.145 * math.cos(a), 0.145 * math.sin(a)) for a in np.linspace(0, 2 * math.pi, 13)[:-1]]
+    for i, (hx, hz) in enumerate(holes):
+        parts.append(disc(f"CobraPodTube{sx}{i}", (x + hx, y0 - 0.025, z + hz), 0.03, (0, -1, 0), m["hole"], seg=10))
+    parts.append(box(f"CobraPylonIn{sx}", (x, -0.15, -0.15), (0.09, 0.9, 0.24), m["paint"]))
+    return parts
+
+
+def cobra_hellfires(m, sx):
+    xc = sx * 1.55
+    parts = [box(f"CobraPylonOut{sx}", (xc, -0.15, -0.08), (0.09, 0.9, 0.16), m["paint"]),
+             box(f"CobraLauncherBeam{sx}", (xc, -0.2, -0.20), (0.36, 1.3, 0.07), m["pod"]),
+             box(f"CobraLauncherRail{sx}", (xc, -0.2, -0.37), (0.05, 1.3, 0.30), m["pod"])]
+    for dx in (-0.12, 0.12):
+        for z in (-0.25, -0.50):
+            parts += cobra_hellfire(m, xc + dx, z)
+    return parts
+
+
+def cobra_gun(m):
+    parts = [uv_sphere("CobraTurret", (0, -3.46, -0.86), (0.30, 0.31, 0.21), m["paint"], seg=24, rings=12),
+             tube("CobraGunBreech", [(0, -3.50, -0.73), (0, -3.98, -0.71)], 0.085, m["gunmetal"], sides=12),
+             tube("CobraGunClamp", [(0, -4.70, -0.693), (0, -4.78, -0.692)], 0.07, m["gunmetal"], sides=12)]
+    for k in range(3):
+        a = math.pi / 2 + k * 2 * math.pi / 3
+        dx, dz = 0.045 * math.cos(a), 0.045 * math.sin(a)
+        parts.append(tube(f"CobraBarrel{k}", [(dx, -3.95, -0.71 + dz), (dx, COBRA_GUN_TIP[1], COBRA_GUN_TIP[2] + dz)],
+                          0.024, m["gunmetal"], sides=8))
+    return parts
+
+
+def cobra_cockpit(m):
+    """Tub, seats and crew seen through the glazing: gunner in front, pilot behind and higher."""
+    parts = []
+    for name, y0, y1 in (("Front", -3.75, -2.55), ("Rear", -2.45, -1.25)):
+        top = cobra_glass_floor(0.5 * (y0 + y1)) - 0.03
+        parts.append(box(f"CobraTub{name}", (0, 0.5 * (y0 + y1), 0.5 * (top - 0.3)), (0.94, y1 - y0, top + 0.3), m["interior"]))
+    for name, y, z in (("Gunner", -2.95, 0.55), ("Pilot", -1.75, 0.70)):
+        parts.append(box(f"CobraSeat{name}", (0, y + 0.32, z - 0.12), (0.5, 0.12, 0.75), m["interior"]))
+        parts.append(uv_sphere(f"CobraHelmet{name}", (0, y + 0.05, z + 0.12), (0.14, 0.15, 0.15), m["helmet"], seg=16, rings=10))
+        parts.append(uv_sphere(f"CobraVisor{name}", (0, y - 0.04, z + 0.11), (0.12, 0.08, 0.07), m["seeker"], seg=12, rings=6))
+        parts.append(uv_sphere(f"CobraTorso{name}", (0, y + 0.12, z - 0.22), (0.21, 0.15, 0.24), m["flightsuit"], seg=14, rings=8))
+    return parts
+
+
+def cobra_frames(m):
+    """Canopy frame bars: windscreen arch, the bar between the cockpits, and the rear arch."""
+    rows = catmull(COBRA_FUSE, 400)
+    unit = section(2.4, 0.3, 64)
+    bars = []
+    for name, y in (("Windscreen", -3.60), ("Mid", -2.75), ("Rear", -1.20)):
+        r = rows[int(np.argmin(np.abs(rows[:, 0] - y)))]
+        zc, hh = 0.5 * (r[1] + r[2]), 0.5 * (r[1] - r[2])
+        floor = cobra_glass_floor(y)
+        pts = [(1.01 * r[3] * ux, y, zc + 1.01 * hh * uz) for ux, uz in unit if zc + hh * uz > floor]
+        pts.sort(key=lambda p: math.atan2(p[0], p[2] - zc))
+        bars.append(tube(f"CobraFrame{name}", pts, 0.025, m["frame"], sides=6))
+    for sx in (-1, 1):   # sill along the bottom of the glazing
+        sill = []
+        for y in np.linspace(-3.9, -1.15, 24):
+            r = rows[int(np.argmin(np.abs(rows[:, 0] - y)))]
+            zc, hh = 0.5 * (r[1] + r[2]), 0.5 * (r[1] - r[2])
+            z = cobra_glass_floor(y)
+            u = min(max((z - zc) / hh, -1.0), 1.0)
+            x = r[3] * (1 - abs(u) ** 2.4) ** (1 / 2.4) * (1 - 0.3 * max(u, 0.0) ** 2)   # inverse of section()
+            sill.append((sx * 1.01 * x, y, z))
+        bars.append(tube(f"CobraSill{sx}", sill, 0.022, m["frame"], sides=6))
+    return bars
+
+
+def cobra_main_rotor(m):
+    """Rotor head and blades in hub space (origin at the hub). The rotor turns anticlockwise seen
+    from above, so the blade on +X moves aft: its leading edge faces +Y."""
+    parts = [box("CobraYoke", (0, 0, 0), (1.25, 0.30, 0.16), m["hub"]),
+             tube("CobraHubCap", [(0, 0, -0.08), (0, 0, 0.16)], 0.14, m["hub"], sides=12)]
+    blade = slab("CobraBladeA", (0.72, 0.19, 0.0), (COBRA_ROTOR_R, 0.19, 0.0),
+                 (0, -0.75, 0), (0, -0.75, 0), (0, 0, 1), m["blade"], t0=0.10, t1=0.09)
+    blade.data.transform(Matrix.Rotation(math.radians(-1.5), 4, "Y"))      # coning: tips rise
+    grip = tube("CobraGripA", [(0.40, 0, 0), (0.85, 0, 0)], 0.085, m["hub"], sides=10)
+    tip = box("CobraTipA", (COBRA_ROTOR_R - 0.15, -0.185, 0.0), (0.3, 0.77, 0.075), m["tipcap"])
+    tip.data.transform(Matrix.Rotation(math.radians(-1.5), 4, "Y"))
+    for o in (blade, grip, tip):
+        twin = o.copy()
+        twin.data = o.data.copy()
+        twin.data.transform(Matrix.Rotation(math.pi, 4, "Z"))
+        twin.name = o.name[:-1] + "B"
+        link(twin)
+        parts += [o, twin]
+    hub = link(bpy.data.objects.new("MainRotor", None))
+    hub.location = COBRA_HUB
+    for p in parts:
+        p.parent = hub
+    return hub
+
+
+def cobra_tail_rotor(m):
+    """Two blades in hub space, spinning about local X."""
+    parts = [tube("CobraTailShaft", [(0.45, 0, 0), (-0.12, 0, 0)], 0.05, m["hub"], sides=10),
+             tube("CobraTailHub", [(0.06, 0, 0), (-0.10, 0, 0)], 0.08, m["hub"], sides=10)]
+    blade = slab("CobraTailBladeA", (0, 0.08, 0.14), (0, 0.08, COBRA_TAIL_R), (0, -0.27, 0), (0, -0.27, 0),
+                 (1, 0, 0), m["blade"], t0=0.10, t1=0.09)
+    tip = box("CobraTailTipA", (0, -0.055, COBRA_TAIL_R - 0.08), (0.03, 0.27, 0.16), m["tipcap"])
+    for o in (blade, tip):
+        twin = o.copy()
+        twin.data = o.data.copy()
+        twin.data.transform(Matrix.Rotation(math.pi, 4, "X"))
+        twin.name = o.name[:-1] + "B"
+        link(twin)
+        parts += [o, twin]
+    hub = link(bpy.data.objects.new("TailRotor", None))
+    hub.location = COBRA_TAIL_HUB
+    for p in parts:
+        p.parent = hub
+    return hub
+
+
+def cobra_body(m):
+    glass_box = (-3.95, -1.15)
+
+    def fuse_mat(x, y, z):
+        return 1 if glass_box[0] < y < glass_box[1] and z > cobra_glass_floor(y) else 0
+
+    parts = [loft("CobraFuselage", COBRA_FUSE, [m["paint"], m["glass"]], rings=140, seg=40, mat_of=fuse_mat),
+             loft("CobraDoghouse", COBRA_DOGHOUSE, [m["paint"]], rings=40, seg=28, n_exp=3.0, narrow=0.35)]
+    for sx in (-1, 1):
+        nx = sx * COBRA_NACELLE_X
+        parts.append(loft(f"CobraNacelle{sx}", COBRA_NACELLE, [m["paint"]], x0=nx, rings=40, seg=24, n_exp=2.2, narrow=0.1))
+        # Oval exhaust: a dark rim, with the darker outlet standing just proud of its rear face.
+        parts.append(loft(f"CobraExhaust{sx}", COBRA_EXHAUST, [m["exhaust"]], x0=nx, rings=4, seg=24, n_exp=2.2, narrow=0.0))
+        parts.append(loft(f"CobraExhaustHole{sx}", COBRA_EXHAUST_HOLE, [m["hole"]], x0=nx, rings=3, seg=24, n_exp=2.2, narrow=0.0))
+        parts.append(slab(f"CobraStubWing{sx}", (sx * 0.45, -0.62, 0.09), (sx * 1.66, -0.55, 0.05),
+                          (0, 1.22, 0), (0, 1.08, 0), (0, 0, 1), m["paint"], t0=0.15, t1=0.13))
+        parts.append(slab(f"CobraElevator{sx}", (sx * 0.2, 5.72, -0.24), (sx * 1.02, 5.86, -0.24),
+                          (0, 0.68, 0), (0, 0.52, 0), (0, 0, 1), m["paint"], t0=0.12, t1=0.10))
+        parts += cobra_rocket_pod(m, sx)
+        parts += cobra_hellfires(m, sx)
+    # Swept fin, its root buried in the boom; the tail rotor sits on its starboard face.
+    parts.append(slab("CobraFin", (0, 6.70, -0.05), (0, 8.28, 1.12), (0, 1.22, -0.38), (0, 0.40, -0.02),
+                      (1, 0, 0), m["paint"], t0=0.13, t1=0.10))
+    parts.append(slab("CobraVentralFin", (0, 7.35, -0.45), (0, 7.55, -0.70), (0, 0.6, 0.12), (0, 0.32, 0.08),
+                      (1, 0, 0), m["paint"], t0=0.10, t1=0.08))
+    parts.append(uv_sphere("CobraTailGearbox", (-0.07, 8.55, 1.06), (0.12, 0.22, 0.14), m["paint"], seg=14, rings=8))
+    parts.append(tube("CobraTailSkid", [(0, 7.55, -0.58), (0, 7.95, -0.86)], 0.025, m["metal"], sides=6))
+    parts.append(tube("CobraMast", [(0, 0, 1.50), (0, 0, COBRA_HUB[2] - 0.05)], 0.10, m["hub"], sides=12))
+    parts.append(tube("CobraSwashplate", [(0, 0, 1.86), (0, 0, 1.94)], 0.26, m["hub"], sides=16))
+    for k in range(2):
+        a = k * math.pi
+        parts.append(tube(f"CobraPitchLink{k}", [(0.22 * math.cos(a), 0.22 * math.sin(a), 1.94),
+                                                 (0.55 * math.cos(a), 0.18 * math.sin(a) + 0.12, COBRA_HUB[2] - 0.02)],
+                          0.018, m["hub"], sides=6))
+    # Wire cutters above and below, red beacon.
+    parts += _cone("CobraWireCutterTop", (0, -1.24, 1.06), (0, -1.70, 1.56), 0.05, m["metal"], sides=6)
+    parts += _cone("CobraWireCutterLow", (0, -2.58, -1.02), (0, -3.00, -1.32), 0.04, m["metal"], sides=6)
+    parts.append(tube("CobraBeacon", [(0, -0.55, 1.55), (0, -0.55, 1.66)], 0.06, m["beacon"], sides=10))
+    parts += cobra_gun(m)
+    parts += cobra_skids(m)
+    parts += cobra_cockpit(m)
+    parts += cobra_frames(m)
+    return parent_all("CobraBody", parts)
+
+
+def cobra():
+    m = {"paint": material("CobraPaint", "#5d6441", rough=0.6),
+         "glass": material("CobraGlass", "#24343c", rough=0.04, alpha=0.38, double=True),
+         "frame": material("CobraFrame", "#41462f", rough=0.6),
+         "interior": material("CobraInterior", "#2b2e2c", rough=0.8),
+         "helmet": material("CobraHelmet", "#6a6a58", rough=0.5),
+         "flightsuit": material("CobraFlightSuit", "#59614a", rough=0.85),
+         "metal": material("CobraMetal", "#7a7f82", rough=0.45, metal=0.6),
+         "hub": material("CobraHub", "#3d4144", rough=0.45, metal=0.7),
+         "gunmetal": material("CobraGunmetal", "#2f3133", rough=0.35, metal=0.8),
+         "blade": material("CobraBlade", "#34383b", rough=0.55),
+         "tipcap": material("CobraTipCap", "#d9d6cc", rough=0.5),
+         "exhaust": material("CobraExhaust", "#3a3532", rough=0.6, metal=0.5),
+         "hole": material("CobraHole", "#0d0d0e", rough=0.9),
+         "pod": material("CobraPod", "#3f4330", rough=0.6),
+         "podface": material("CobraPodFace", "#2f3225", rough=0.7),
+         "missile": material("CobraMissile", "#646a4a", rough=0.5),
+         "band": material("CobraBand", "#c9a438", rough=0.5),
+         "seeker": material("CobraSeeker", "#121518", rough=0.08, coat=0.6),
+         "beacon": material("CobraBeacon", "#ff2a1a", emit=2.0),
+         "blur": material("CobraRotorBlur", "#2c2f31", rough=0.6, alpha=0.10, double=True)}
+    body = cobra_body(m)
+    main_rotor = cobra_main_rotor(m)
+    tail_rotor = cobra_tail_rotor(m)
+    blur = disc("MainRotorBlur", COBRA_HUB, COBRA_ROTOR_R, (0, 0, 1), m["blur"], seg=64, up=(0, 1, 0))
+    tail_blur = disc("TailRotorBlur", COBRA_TAIL_HUB, COBRA_TAIL_R, (1, 0, 0), m["blur"], seg=32)
+    empties = []
+    for name, loc in (("GunMuzzle", COBRA_GUN_TIP),
+                      ("RocketL", (COBRA_POD_X, COBRA_POD_Y[0] - 0.03, COBRA_POD_Z)),
+                      ("RocketR", (-COBRA_POD_X, COBRA_POD_Y[0] - 0.03, COBRA_POD_Z))):
+        e = link(bpy.data.objects.new(name, None))
+        e.location = loc
+        empties.append(e)
+    root = link(bpy.data.objects.new("Cobra", None))
+    for o in [body, main_rotor, tail_rotor, blur, tail_blur] + empties:
+        o.parent = root
+    return root
+
+
 # ---------------------------------------------------------------- props
 
 def conifer(m):
@@ -1513,7 +1863,7 @@ def main():
     os.makedirs(DREAM, exist_ok=True)
 
     plane, plane_mats = aeroplane()
-    if not DRAGON_ONLY:
+    if not ONLY:
         export_glb(os.path.join(ASSETS, "models", "plane.glb"), [plane])
 
     shared = {"eyewhite": material("EyeWhite", "#ffffff", rough=0.15, coat=0.5),
@@ -1527,10 +1877,14 @@ def main():
         hit[name] = spheres
     for root in balloons.values():
         root.location = (0, 0, 0)
-    if not DRAGON_ONLY:
+    if not ONLY:
         export_glb(os.path.join(ASSETS, "models", "balloons.glb"), list(balloons.values()))
     drag = dragon(shared)
-    export_glb(os.path.join(ASSETS, "models", "dragon.glb"), [drag])
+    if not COBRA_ONLY:
+        export_glb(os.path.join(ASSETS, "models", "dragon.glb"), [drag])
+    heli = cobra()
+    if not DRAGON_ONLY:
+        export_glb(os.path.join(ASSETS, "models", "cobra.glb"), [heli])
 
     pm = {"bark": material("Bark", "#5b4330", rough=0.9),
           "needles": material("Needles", "#2f5a2c", rough=0.85, vcol="tint"),
@@ -1539,7 +1893,7 @@ def main():
           "roof": material("Roof", "#b8503a", rough=0.75, vcol="tint"),
           "brick": material("Brick", "#8a4a36", rough=0.9)}
     props = [conifer(pm), broadleaf(pm), house(pm), broadleaf_low(pm)]
-    if not DRAGON_ONLY:
+    if not ONLY:
         export_glb(os.path.join(ASSETS, "models", "props.glb"), props)
 
     # ---- world description shared with the game
@@ -1588,7 +1942,7 @@ def main():
                      for ident, model, pos, yaw_deg in placed],
         "poses": {"chase": pose_chase, "cockpit": pose_cockpit},
     }
-    if not DRAGON_ONLY:
+    if not ONLY:
         with open(os.path.join(ASSETS, "world.json"), "w") as f:
             json.dump(world, f, indent=1)
 
@@ -1605,7 +1959,7 @@ def main():
     scene.camera = pano
     for o in list(plane.children_recursive) + [plane] + [c for r in balloons.values() for c in [r] + list(r.children_recursive)] + props:
         o.hide_render = True
-    for o in [drag] + list(drag.children_recursive):
+    for o in [drag, heli] + list(drag.children_recursive) + list(heli.children_recursive):
         o.hide_render = True
     scene.render.engine = "CYCLES"
     scene.cycles.samples = 16
@@ -1613,7 +1967,7 @@ def main():
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "HDR"
     scene.render.filepath = os.path.join(ASSETS, "sky.hdr")
-    if not DRAGON_ONLY:
+    if not ONLY:
         bpy.ops.render.render(write_still=True)
     render_settings(scene)
 
@@ -1625,6 +1979,9 @@ def main():
     for o in plane.children_recursive:
         if o.type == "MESH" and o.data.materials and o.data.materials[0].name in ("CanopyGlass", "SightGlass", "PropBlur", "Reticle"):
             o.visible_shadow = False      # glass and the prop disc cast no shadow (matches the game)
+    for o in heli.children_recursive:
+        if o.type == "MESH" and o.data.materials and o.data.materials[0].name == "CobraRotorBlur":
+            o.visible_shadow = False
     for p in props:
         p.hide_render = True
         p.location = (0, 0, -500)
@@ -1666,7 +2023,7 @@ def main():
 
     cam = link(bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera")))
     scene.camera = cam
-    for view, pose, fov in (() if DRAGON_ONLY else (("chase", pose_chase, FOV_CHASE), ("cockpit", pose_cockpit, FOV_COCKPIT))):
+    for view, pose, fov in (() if ONLY else (("chase", pose_chase, FOV_CHASE), ("cockpit", pose_cockpit, FOV_COCKPIT))):
         plane.matrix_world = to_blender_object(plane_rotation(pose), three_pos(pose["pos"]), False)
         plane_mats["blur"].node_tree.nodes["Principled BSDF"].inputs["Alpha"].default_value = 0.14
         set_camera(cam, view, pose, fov)
@@ -1675,17 +2032,22 @@ def main():
         print("rendered", scene.render.filepath)
 
 
-    # Dragon targets: plane hidden, dragon at the chase pose, wings at rest.
+    # Dragon and Cobra targets: the others hidden, each at the chase pose, wings and rotors at rest.
     for o in [plane] + list(plane.children_recursive):
         o.hide_render = True
-    for o in [drag] + list(drag.children_recursive):
-        o.hide_render = False
-    drag.matrix_world = to_blender_object(plane_rotation(pose_chase), three_pos(pose_chase["pos"]), False)
-    for view, fov in (("chase", FOV_CHASE), ("side", 50.0)):
-        set_camera(cam, view, pose_chase, fov)
-        scene.render.filepath = os.path.join(DREAM, f"target_dragon_{view}.png")
-        bpy.ops.render.render(write_still=True)
-        print("rendered", scene.render.filepath)
+    for name, root, skip in (("dragon", drag, COBRA_ONLY), ("cobra", heli, DRAGON_ONLY)):
+        if skip:
+            continue
+        for o in [root] + list(root.children_recursive):
+            o.hide_render = False
+        root.matrix_world = to_blender_object(plane_rotation(pose_chase), three_pos(pose_chase["pos"]), False)
+        for view, fov in (("chase", FOV_CHASE), ("side", 50.0)):
+            set_camera(cam, view, pose_chase, fov)
+            scene.render.filepath = os.path.join(DREAM, f"target_{name}_{view}.png")
+            bpy.ops.render.render(write_still=True)
+            print("rendered", scene.render.filepath)
+        for o in [root] + list(root.children_recursive):
+            o.hide_render = True
 
 
 main()
