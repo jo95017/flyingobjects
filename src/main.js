@@ -1,6 +1,6 @@
 // Balloon Patrol: entry point, render loop, input and HUD.
 // URL flags: ?pose=chase|cockpit freezes the sim at a dream-loop target pose; ?clean hides the HUD;
-// ?quality=low for small GPUs such as the Raspberry Pi 5; ?vehicle=dragon starts on the dragon.
+// ?quality=low for small GPUs such as the Raspberry Pi 5; ?vehicle=dragon|cobra starts on that vehicle.
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -17,13 +17,15 @@ import { Minimap } from './minimap.js';
 import { mergeByMaterial } from './merge.js';
 import { DragonModel, RIDER_EYE, RIDER_PITCH } from './dragon.js';
 import { Flames } from './flames.js';
+import { CobraModel, GUNNER_EYE, GUNNER_PITCH, MAIN_ROTOR_HZ } from './cobra.js';
 
 const params = new URLSearchParams(location.search);
 const POSE = params.get('pose');
 if (POSE && !['chase', 'cockpit'].includes(POSE)) throw new Error(`unknown pose ${POSE}`);
 if (params.has('clean')) document.body.classList.add('clean');
+const VEHICLES = ['plane', 'dragon', 'cobra'];     // D cycles through them in this order
 const VEHICLE = params.get('vehicle') ?? 'plane';
-if (!['plane', 'dragon'].includes(VEHICLE)) throw new Error(`unknown vehicle ${VEHICLE}`);
+if (!VEHICLES.includes(VEHICLE)) throw new Error(`unknown vehicle ${VEHICLE}`);
 
 const QUALITY = {
   high: {
@@ -73,8 +75,8 @@ window.addEventListener('resize', resize);
 resize();
 
 const loader = new GLTFLoader();
-const [planeGltf, balloonsGltf, propsGltf, dragonGltf] = await Promise.all(
-  ['plane', 'balloons', 'props', 'dragon'].map((n) => loader.loadAsync(`assets/models/${n}.glb`)));
+const [planeGltf, balloonsGltf, propsGltf, dragonGltf, cobraGltf] = await Promise.all(
+  ['plane', 'balloons', 'props', 'dragon', 'cobra'].map((n) => loader.loadAsync(`assets/models/${n}.glb`)));
 
 const env = await buildWorld(scene, renderer, propsGltf.scene, quality);
 const { world, heightfield } = env;
@@ -116,20 +118,26 @@ for (const name of DIAL_NAMES) {
   if (!dialCanvases[name]) throw new Error(`plane.glb is missing dial ${name}`);
 }
 
-// ---- dragon (D swaps between the two)
+// ---- dragon and Cobra (D cycles aeroplane, dragon, Cobra)
 const dragon = new DragonModel(dragonGltf.scene);
 scene.add(dragon.root);
-let isDragon = VEHICLE === 'dragon';
+const cobra = new CobraModel(cobraGltf.scene);
+scene.add(cobra.root);
+let vehicle = VEHICLE;
 let flapPhase = 0;
 let breathing = false;
 const flames = new Flames(scene, quality.flames);
 const mouth = new THREE.Vector3();
 const dragonVel = new THREE.Vector3();
+const bodies = { plane, dragon: dragon.root, cobra: cobra.root };
+// ponytail: the Cobra flies on the dragon's hover model until it has its own (issue 00dc7b8).
+const hovers = () => vehicle !== 'plane';
 function showVehicle() {
-  plane.visible = !isDragon;
-  dragon.root.visible = isDragon;
+  for (const [name, body] of Object.entries(bodies)) body.visible = name === vehicle;
+  if (vehicle === 'dragon') views.setRider(RIDER_EYE, RIDER_PITCH);
+  else if (vehicle === 'cobra') views.setRider(GUNNER_EYE, GUNNER_PITCH);
+  else views.setRider();
 }
-showVehicle();
 
 const audio = new Audio();
 const combat = new Combat(scene, balloonsGltf.scene, world, audio, { debris: quality.debris });
@@ -147,7 +155,8 @@ function reset() {
     ? createFlight({ pos: [p.pos[0], p.pos[2], -p.pos[1]], heading: p.heading, pitch: p.pitch, bank: p.bank })
     : createFlight(START);
   setRealistic(flight, realistic);
-  setDragon(flight, isDragon);
+  setDragon(flight, hovers());
+  cobra.spin = 1;
   crashTime = 0;
   msg.textContent = '';
 }
@@ -166,10 +175,8 @@ window.addEventListener('keydown', (e) => {
   if (digit) views.set(Number(digit[1]));
   if (e.code === 'Enter' || e.code === 'NumpadEnter') reset();
   if (e.code === 'KeyD' && !e.repeat) {
-    isDragon = !isDragon;
-    setDragon(flight, isDragon);
-    if (isDragon) views.setRider(RIDER_EYE, RIDER_PITCH);
-    else views.setRider();
+    vehicle = VEHICLES[(VEHICLES.indexOf(vehicle) + 1) % VEHICLES.length];
+    setDragon(flight, hovers());
     showVehicle();
   }
   if (e.code === 'KeyR' && !e.repeat) {
@@ -182,7 +189,7 @@ window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
 
 reset();
-if (isDragon) views.setRider(RIDER_EYE, RIDER_PITCH);
+showVehicle();
 document.getElementById('loading').remove();
 
 // ---- loop
@@ -204,7 +211,7 @@ function frame() {
         - (keys.has('Minus') || keys.has('NumpadSubtract') ? 1 : 0),
     };
     step(flight, input, dt, groundAt);
-    combat.fire(flight, dt, keys.has('Space') && !isDragon);
+    combat.fire(flight, dt, keys.has('Space') && vehicle === 'plane');
     if (flight.crashed) {
       if (!crashTime) {
         crashTime = time;
@@ -217,10 +224,11 @@ function frame() {
   }
   combat.update(dt, time, frozen, groundAt);
 
-  const body = isDragon ? dragon.root : plane;
+  const body = bodies[vehicle];
   body.position.copy(flight.pos);
   body.quaternion.copy(flight.quat);
-  if (isDragon) {
+  if (vehicle === 'cobra' && !frozen) cobra.update(dt, !flight.crashed);
+  if (vehicle === 'dragon') {
     if (!frozen && !flight.crashed) {
       // Beat faster with more throttle and hardest in a hover. Each downstroke starts
       // with the wings at the top (phase pi/2) and gets a whoosh.
@@ -235,7 +243,7 @@ function frame() {
     dragon.root.updateMatrixWorld();
     dragon.mouth.getWorldPosition(mouth);
   }
-  breathing = isDragon && !frozen && !flight.crashed && keys.has('Space');
+  breathing = vehicle === 'dragon' && !frozen && !flight.crashed && keys.has('Space');
   if (breathing) {
     const fwd = forward(flight);
     dragonVel.copy(fwd).multiplyScalar(flight.speed);
@@ -255,25 +263,28 @@ function frame() {
     audio.listenerVel = v.length() < 200 ? v : { x: 0, y: 0, z: 0 };
   }
   audio.listener = camera.position.clone();
-  audio.setEngine(flight.throttle, flight.speed, flight.pos, !flight.crashed && !frozen && !isDragon);
+  const running = !flight.crashed && !frozen;
+  audio.setEngine(flight.throttle, flight.speed, flight.pos, running && vehicle === 'plane');
+  audio.setRotor(cobra.spin, 2 * MAIN_ROTOR_HZ, flight.throttle, flight.pos, running && vehicle === 'cobra');
 
   const inst = POSE === 'cockpit'
     ? { speedKt: 210, altFt: 1450, headingDeg: 20, vsiFpm: 300, pitchDeg: 3, bankDeg: -10, turnRate: -1.5 }
     : instruments(flight);
-  if (views.isCockpit && !isDragon && (dialFrame++ % 2 === 0)) {
+  if (views.isCockpit && vehicle === 'plane' && (dialFrame++ % 2 === 0)) {
     for (const name of DIAL_NAMES) drawDial(dialCanvases[name], name, inst);
     for (const t of dialTextures) t.needsUpdate = true;
   }
 
   hud.textContent = [
-    `${views.isCockpit && isDragon ? 'Rider' : VIEW_NAMES[views.view]} view`,
+    `${views.isCockpit ? { plane: 'Cockpit', dragon: 'Rider', cobra: 'Gunner' }[vehicle] : VIEW_NAMES[views.view]} view`,
     `Speed  ${inst.speedKt.toFixed(0).padStart(4)} kt`,
     `Alt    ${inst.altFt.toFixed(0).padStart(5)} ft`,
     `Thr    ${(flight.throttle * 100).toFixed(0).padStart(4)} %`,
     `Popped ${combat.score}   Left ${combat.remaining}`,
-    isDragon ? `Dragon ${flight.hover > 0.5 ? 'hovering' : 'flying'} (D)` : `Flight ${realistic ? 'realistic' : 'arcade'} (R)`,
+    vehicle === 'plane' ? `Flight ${realistic ? 'realistic' : 'arcade'} (R)`
+      : `${vehicle === 'dragon' ? 'Dragon' : 'Cobra'} ${flight.hover > 0.5 ? 'hovering' : 'flying'} (D)`,
     `FPS    ${stats.fps.toFixed(0).padStart(4)}   ${qualityName} detail`,
-    !isDragon && realistic && flight.stall > 0.3 ? '** STALL **' : '',
+    vehicle === 'plane' && realistic && flight.stall > 0.3 ? '** STALL **' : '',
   ].join('\n');
 
   const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(flight.quat);
@@ -304,7 +315,9 @@ window.__game = {
   get flames() { return flames; },
   get audio() { return audio; },
   get realistic() { return realistic; },
-  get isDragon() { return isDragon; },
+  get isDragon() { return vehicle === 'dragon'; },
+  get vehicle() { return vehicle; },
+  cobra,
   quality: qualityName,
   get views() { return views; },
   renderer, scene, camera, poseQuat,

@@ -31,7 +31,7 @@ Open <http://127.0.0.1:8765/> in a desktop browser with WebGL 2.
 | 8 | Fly-by: a fixed spectator the aeroplane passes |
 | 9 | Orbit |
 | R | Realistic flight on / off (arcade is the default) |
-| D | Swap the aeroplane for the green dragon and back |
+| D | Cycle the aeroplane, the green dragon and the AH-1W SuperCobra |
 | Enter | Restart |
 
 The engine, guns and balloon pops have synthesised sound, which starts on the
@@ -47,6 +47,12 @@ Space breathes fire about 40 m ahead, and the flames pop any balloon they touch.
 Its wings beat faster with more throttle and hardest in a hover, and each downstroke
 makes a whoosh. View 1 puts you on top of its head, looking out over the snout. R still switches the
 aeroplane's flight model, and the setting applies when you swap back.
+
+**The Cobra** (D twice) is a semi-realistic Bell AH-1W SuperCobra in olive drab. Its
+rotors spin and blur while it flies and wind down after a crash, with a synthesised
+blade slap and turbine whine. View 1 puts you in the gunner's front seat. For now it
+flies like the dragon (hover at zero throttle); its own helicopter handling, the chin
+gun (Space) and rockets (F) are still to come.
 
 **Arcade flight** (the default) is forgiving: the aeroplane goes exactly where
 the nose points, holds height at any speed, and turns cost no energy.

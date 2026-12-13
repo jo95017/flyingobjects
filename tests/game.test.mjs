@@ -268,3 +268,56 @@ test('cobra.glb: rotors, muzzles and the tail rotor on the starboard side', () =
   assert.ok(nodes.get('GunMuzzle')[2] > 4.5, 'gun points forward from the nose');
   assert.ok(nodes.get('RocketL')[0] > 0.8 && nodes.get('RocketR')[0] < -0.8, 'rocket pods on their own sides');
 });
+
+import { CobraModel, BLUR_OPACITY, MAIN_ROTOR_HZ } from '../src/cobra.js';
+
+// A stand-in for cobra.glb's node tree: just the named nodes CobraModel looks for.
+function fakeCobra() {
+  const root = new THREE.Group();
+  root.name = 'Cobra';
+  for (const name of ['CobraBody', 'MainRotor', 'TailRotor', 'GunMuzzle', 'RocketL', 'RocketR']) {
+    const g = new THREE.Group();
+    g.name = name;
+    root.add(g);
+  }
+  const blurMat = new THREE.MeshStandardMaterial({ name: 'CobraRotorBlur' });
+  for (const name of ['MainRotorBlur', 'TailRotorBlur']) {
+    const m = new THREE.Mesh(new THREE.CircleGeometry(1, 8), blurMat);
+    m.name = name;
+    root.add(m);
+  }
+  const scene = new THREE.Group();
+  scene.add(root);
+  return new CobraModel(scene);
+}
+
+test('cobra: rotors turn anticlockwise from above at full speed, blur at full opacity', () => {
+  const c = fakeCobra();
+  c.update(0.01, true);
+  assert.ok(Math.abs(c.mainRotor.rotation.y - 2 * Math.PI * MAIN_ROTOR_HZ * 0.01) < 1e-9);
+  assert.ok(c.tailRotor.rotation.x > 0);
+  assert.equal(c.blurMaterial.opacity, BLUR_OPACITY);
+  assert.equal(c.blurMaterial.transparent, true);
+});
+
+test('cobra: after a crash the rotors wind down and the blur fades; restart spins them up', () => {
+  const c = fakeCobra();
+  for (let i = 0; i < 120; i++) c.update(1 / 60, false);
+  assert.ok(Math.abs(c.spin - 0.5) < 0.01, `two seconds in, half speed: ${c.spin}`);
+  for (let i = 0; i < 600; i++) c.update(1 / 60, false);
+  assert.equal(c.spin, 0);
+  const a = c.mainRotor.rotation.y;
+  c.update(0.1, false);
+  assert.equal(c.mainRotor.rotation.y, a, 'stopped rotor stays put');
+  assert.equal(c.blurMaterial.opacity, 0);
+  for (let i = 0; i < 120; i++) c.update(1 / 60, true);
+  assert.equal(c.spin, 1);
+});
+
+test('cobra: a cobra.glb without its rotor nodes is reported by name', () => {
+  const scene = new THREE.Group();
+  const root = new THREE.Group();
+  root.name = 'Cobra';
+  scene.add(root);
+  assert.throws(() => new CobraModel(scene), /missing MainRotor/);
+});

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-13 (Cobra)
+- AH-1W SuperCobra model (`cobra.glb`), semi-realistic, olive drab, smooth AH-1G-style nose.
+- D now cycles aeroplane → dragon → Cobra; `?vehicle=cobra` starts on it.
+- Cobra rotors spin with faint blur discs and wind down after a crash; synthesised
+  blade slap and turbine whine. View 1 on the Cobra is the gunner's front seat.
+- For now the Cobra flies on the dragon's hover model; its own handling and weapons follow.
+
 ## 2026-12-05 (Pi launcher)
 - `start.sh` runs Chromium with its own profile, so the game starts even when
   Chromium is already open.

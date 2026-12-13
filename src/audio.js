@@ -1,5 +1,5 @@
-// Synthesised sound (Web Audio): piston engine, guns, balloon bangs, crash, and for the
-// dragon, wing flaps and the roar of its fire.
+// Synthesised sound (Web Audio): piston engine, guns, balloon bangs, crash, for the
+// dragon wing flaps and the roar of its fire, and for the Cobra its rotor and turbines.
 // Nothing plays until the first key press; browsers block audio before a user gesture.
 
 const SPEED_OF_SOUND = 343;
@@ -108,6 +108,42 @@ export class Audio {
       src.start();
     }
     this.flameOut.connect(this.master);
+
+    // Rotor: low-passed noise pulsed at the blade-pass rate (the "wokka"), plus a faint
+    // two-tone turbine whine.
+    const r = {};
+    r.out = ctx.createGain();
+    r.out.gain.value = 0;
+    const slapSrc = ctx.createBufferSource();
+    slapSrc.buffer = this.noise;
+    slapSrc.loop = true;
+    const slapFilter = ctx.createBiquadFilter();
+    slapFilter.type = 'lowpass';
+    slapFilter.frequency.value = 520;
+    slapFilter.Q.value = 0.8;
+    const slap = ctx.createGain();
+    slap.gain.value = 0.08;                     // floor between blade passes
+    r.lfo = ctx.createOscillator();
+    r.lfo.type = 'sine';
+    const pulse = ctx.createWaveShaper();
+    const pc = new Float32Array(256);
+    for (let i = 0; i < pc.length; i++) pc[i] = 1.6 * ((i / 255)) ** 6;   // short peak per cycle
+    pulse.curve = pc;
+    r.lfo.connect(pulse).connect(slap.gain);
+    r.lfo.start();
+    slapSrc.connect(slapFilter).connect(slap).connect(r.out);
+    slapSrc.start();
+    r.whine = [[1, 0.025], [1.55, 0.015]].map(([ratio, level]) => {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      const g = ctx.createGain();
+      g.gain.value = level;
+      o.connect(g).connect(r.out);
+      o.start();
+      return { o, ratio };
+    });
+    r.out.connect(this.master);
+    this.rotor = r;
   }
 
   // Distance attenuation and arrival delay for a sound made now at world position p.
@@ -133,6 +169,19 @@ export class Audio {
     const { gain } = this.place(pos, 18);
     const level = running ? (0.16 + 0.34 * throttle) * gain : 0;
     e.out.gain.setTargetAtTime(level, t, running ? 0.1 : 0.05);
+  }
+
+  // Cobra rotor: spin 0..1 of full rotor speed, bladeHz the blade-pass rate at full speed,
+  // power 0..1 (throttle), pos = the helicopter.
+  setRotor(spin, bladeHz, power, pos, running) {
+    if (!this.running) return;
+    const r = this.rotor;
+    const t = this.ctx.currentTime;
+    r.lfo.frequency.setTargetAtTime(Math.max(0.1, bladeHz * spin), t, 0.1);
+    for (const { o, ratio } of r.whine) o.frequency.setTargetAtTime(2300 * ratio * (0.4 + 0.6 * spin), t, 0.2);
+    const { gain } = this.place(pos, 25);
+    const level = running ? (0.35 + 0.3 * power) * spin * gain : 0;
+    r.out.gain.setTargetAtTime(level, t, running ? 0.1 : 0.05);
   }
 
   noiseHit(start, duration, type, f0, f1, level) {
