@@ -321,3 +321,97 @@ test('cobra: a cobra.glb without its rotor nodes is reported by name', () => {
   scene.add(root);
   assert.throws(() => new CobraModel(scene), /missing MainRotor/);
 });
+
+import { setHeli, HELI_MAX_SPEED, HELI_SKID, HOVER_COLLECTIVE } from '../src/flight.js';
+
+const heliAt = (speed, y = 500, heading = 0) => {
+  const s = createFlight({ pos: [0, y, 0], heading, speed });
+  setHeli(s, true);
+  return s;
+};
+
+test('cobra: half collective holds a level hover in place', () => {
+  const s = run(heliAt(0), { pitch: 0, roll: 0 }, 5);
+  assert.equal(s.throttle, HOVER_COLLECTIVE);
+  assert.ok(Math.abs(s.pos.y - 500) < 0.1, `height ${s.pos.y}`);
+  assert.ok(Math.hypot(s.pos.x, s.pos.z) < 0.1, 'stays put');
+  assert.ok(s.hover > 0.99 && !s.crashed);
+});
+
+test('cobra: collective climbs and sinks at about 10 m/s', () => {
+  const up = run(heliAt(0), { pitch: 0, roll: 0, throttle: 1 }, 6);
+  const down = run(heliAt(0), { pitch: 0, roll: 0, throttle: -1 }, 6);
+  assert.ok(up.throttle === 1 && up.vy > 7 && up.vy < 11, `climb ${up.vy}`);
+  assert.ok(down.throttle === 0 && down.vy < -7 && down.vy > -11, `sink ${down.vy}`);
+});
+
+test('cobra: stick forward leans and accelerates to its top speed at constant height', () => {
+  const s = run(heliAt(0), { pitch: -1, roll: 0 }, 40);
+  assert.ok(Math.abs(s.speed - HELI_MAX_SPEED) < 3, `speed ${s.speed}`);
+  assert.ok(s.pos.z < -2000, 'flew north, where the nose points');
+  assert.ok(Math.abs(s.pos.y - 500) < 1, `height ${s.pos.y}`);
+  assert.ok(attitude(s).pitch < -0.4, 'nose down');
+  run(s, { pitch: 0, roll: 0 }, 5);
+  assert.ok(s.speed < HELI_MAX_SPEED - 15, `let go, it levels and coasts down: ${s.speed}`);
+  assert.ok(Math.abs(attitude(s).pitch) < 0.05);
+  run(s, { pitch: 1, roll: 0 }, 8);                 // about 6 m/s/s with the nose held 0.5 rad up
+  assert.ok(s.speed < 15, `stick back flares it to a stop: ${s.speed}`);
+});
+
+test('cobra: in a hover left/right turns on the spot, wings level', () => {
+  const s = run(heliAt(0), { pitch: 0, roll: 1 }, 1);
+  const h = instruments(s).headingDeg;
+  assert.ok(h > 50 && h < 90, `heading ${h}`);
+  assert.ok(Math.hypot(s.pos.x, s.pos.z) < 0.5, 'stays put');
+  assert.ok(Math.abs(attitude(s).bank) < 0.05, 'level');
+});
+
+test('cobra: at speed right stick banks into a right turn', () => {
+  const s = run(heliAt(0), { pitch: -1, roll: 0 }, 15);
+  run(s, { pitch: -1, roll: 1 }, 3);
+  assert.ok(attitude(s).bank > 0.5, `bank ${attitude(s).bank}`);
+  const h = instruments(s).headingDeg;
+  assert.ok(h > 20 && h < 180, `heading ${h}`);
+  assert.equal(s.crashed, false);
+});
+
+test('cobra: a gentle descent lands on the skids, and collective lifts it off again', () => {
+  const ground = () => 100;
+  const s = heliAt(0, 100 + HELI_SKID + 6);
+  s.throttle = 0.35;                                 // sink at about 3 m/s
+  run(s, { pitch: 0, roll: 0 }, 6, ground);
+  assert.ok(s.landed && !s.crashed, `landed ${s.landed} crashed ${s.crashed}`);
+  assert.ok(Math.abs(s.pos.y - (100 + HELI_SKID)) < 1e-6, `rests on its skids: ${s.pos.y}`);
+  run(s, { pitch: -1, roll: 1 }, 2, ground);
+  assert.ok(s.landed && Math.abs(attitude(s).pitch) < 0.01, 'stick does nothing on the ground');
+  run(s, { pitch: 0, roll: 0, throttle: 1 }, 3, ground);
+  assert.ok(!s.landed && s.pos.y > 110, `lifted off: ${s.pos.y}`);
+});
+
+test('cobra: hitting the ground hard or fast crashes', () => {
+  const ground = () => 100;
+  const dive = heliAt(0, 140);
+  dive.throttle = 0;
+  run(dive, { pitch: 0, roll: 0 }, 10, ground);
+  assert.equal(dive.crashed, true, 'sinking at ~10 m/s');
+  const skim = run(heliAt(0, 100 + HELI_SKID + 3), { pitch: -1, roll: 0 }, 12, () => 100);
+  skim.throttle = 0.4;
+  run(skim, { pitch: -1, roll: 0 }, 10, ground);
+  assert.equal(skim.crashed, true, 'flying into the ground at speed');
+});
+
+test('switching between all three vehicles carries sensible speeds', () => {
+  const s = createFlight({ pos: [0, 500, 0], heading: 0, speed: 85 });
+  setDragon(s, true);
+  s.speed = 30;
+  setHeli(s, true);                                   // dragon -> Cobra keeps the dragon's speed
+  assert.ok(s.heli && !s.dragon && Math.abs(s.speed - 30) < 1e-9 && Math.abs(s.vel.z + 30) < 1e-9);
+  setHeli(s, false);                                  // Cobra -> aeroplane at cruise speed
+  assert.ok(!s.heli && s.speed >= 85, `speed ${s.speed}`);
+  setHeli(s, true);                                   // aeroplane -> Cobra capped at its cruise
+  assert.ok(s.speed <= 40, `speed ${s.speed}`);
+  setRealistic(s, true);                              // remembered for the aeroplane only
+  assert.ok(s.heli && s.realistic);
+  run(s, { pitch: 0, roll: 0 }, 2);
+  assert.equal(s.crashed, false);
+});

@@ -8,7 +8,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildWorld } from './world.js';
-import { createFlight, step, instruments, poseQuat, setRealistic, setDragon, forward } from './flight.js';
+import { createFlight, step, instruments, poseQuat, setRealistic, setDragon, setHeli, forward } from './flight.js';
 import { Views, VIEW_NAMES } from './views.js';
 import { Combat } from './combat.js';
 import { DIAL_NAMES, drawDial } from './dials.js';
@@ -130,8 +130,15 @@ const flames = new Flames(scene, quality.flames);
 const mouth = new THREE.Vector3();
 const dragonVel = new THREE.Vector3();
 const bodies = { plane, dragon: dragon.root, cobra: cobra.root };
-// ponytail: the Cobra flies on the dragon's hover model until it has its own (issue 00dc7b8).
-const hovers = () => vehicle !== 'plane';
+// Put the flight model in step with the vehicle, carrying the speed over.
+function applyVehicle() {
+  if (vehicle === 'cobra') {
+    setHeli(flight, true);
+  } else {
+    setHeli(flight, false);
+    setDragon(flight, vehicle === 'dragon');
+  }
+}
 function showVehicle() {
   for (const [name, body] of Object.entries(bodies)) body.visible = name === vehicle;
   if (vehicle === 'dragon') views.setRider(RIDER_EYE, RIDER_PITCH);
@@ -155,7 +162,7 @@ function reset() {
     ? createFlight({ pos: [p.pos[0], p.pos[2], -p.pos[1]], heading: p.heading, pitch: p.pitch, bank: p.bank })
     : createFlight(START);
   setRealistic(flight, realistic);
-  setDragon(flight, hovers());
+  applyVehicle();
   cobra.spin = 1;
   crashTime = 0;
   msg.textContent = '';
@@ -176,7 +183,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Enter' || e.code === 'NumpadEnter') reset();
   if (e.code === 'KeyD' && !e.repeat) {
     vehicle = VEHICLES[(VEHICLES.indexOf(vehicle) + 1) % VEHICLES.length];
-    setDragon(flight, hovers());
+    applyVehicle();
     showVehicle();
   }
   if (e.code === 'KeyR' && !e.repeat) {
@@ -279,10 +286,10 @@ function frame() {
     `${views.isCockpit ? { plane: 'Cockpit', dragon: 'Rider', cobra: 'Gunner' }[vehicle] : VIEW_NAMES[views.view]} view`,
     `Speed  ${inst.speedKt.toFixed(0).padStart(4)} kt`,
     `Alt    ${inst.altFt.toFixed(0).padStart(5)} ft`,
-    `Thr    ${(flight.throttle * 100).toFixed(0).padStart(4)} %`,
+    `${vehicle === 'cobra' ? 'Coll' : 'Thr '}   ${(flight.throttle * 100).toFixed(0).padStart(4)} %`,
     `Popped ${combat.score}   Left ${combat.remaining}`,
     vehicle === 'plane' ? `Flight ${realistic ? 'realistic' : 'arcade'} (R)`
-      : `${vehicle === 'dragon' ? 'Dragon' : 'Cobra'} ${flight.hover > 0.5 ? 'hovering' : 'flying'} (D)`,
+      : `${vehicle === 'dragon' ? 'Dragon' : 'Cobra'} ${flight.landed ? 'landed' : flight.hover > 0.5 ? 'hovering' : 'flying'} (D)`,
     `FPS    ${stats.fps.toFixed(0).padStart(4)}   ${qualityName} detail`,
     vehicle === 'plane' && realistic && flight.stall > 0.3 ? '** STALL **' : '',
   ].join('\n');

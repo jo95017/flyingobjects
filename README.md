@@ -50,9 +50,13 @@ aeroplane's flight model, and the setting applies when you swap back.
 
 **The Cobra** (D twice) is a semi-realistic Bell AH-1W SuperCobra in olive drab. Its
 rotors spin and blur while it flies and wind down after a crash, with a synthesised
-blade slap and turbine whine. View 1 puts you in the gunner's front seat. For now it
-flies like the dragon (hover at zero throttle); its own helicopter handling, the chin
-gun (Space) and rockets (F) are still to come.
+blade slap and turbine whine. View 1 puts you in the gunner's front seat. The throttle
+is the collective: at 50 % it hovers, more climbs and less sinks (up to about 10 m/s).
+The stick tilts it, and it goes the way it leans, up to 80 m/s (155 kt) with the nose
+held fully down; let go and it levels itself and coasts, pull back to flare to a stop.
+In a hover left/right turns it on the spot; at speed it banks into turns. Come down
+gently (under 4 m/s, slow and level) and it lands on its skids; raise the collective
+to lift off. R does not apply to it. The chin gun (Space) and rockets (F) are still to come.
 
 **Arcade flight** (the default) is forgiving: the aeroplane goes exactly where
 the nose points, holds height at any speed, and turns cost no energy.

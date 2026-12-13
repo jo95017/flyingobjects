@@ -5,7 +5,9 @@
 - D now cycles aeroplane → dragon → Cobra; `?vehicle=cobra` starts on it.
 - Cobra rotors spin with faint blur discs and wind down after a crash; synthesised
   blade slap and turbine whine. View 1 on the Cobra is the gunner's front seat.
-- For now the Cobra flies on the dragon's hover model; its own handling and weapons follow.
+- Cobra flight model: throttle is the collective (50 % hovers), the stick tilts it and it
+  goes the way it leans (to 80 m/s), self-levelling; turns on the spot in a hover, banks
+  at speed; gentle touchdowns land on the skids. HUD shows the collective and "landed".
 
 ## 2026-12-05 (Pi launcher)
 - `start.sh` runs Chromium with its own profile, so the game starts even when

@@ -4,7 +4,11 @@
 //    spin, control authority that grows with airspeed. Toggle with setRealistic();
 //  - dragon: throttle sets the airspeed down to a hover; it never stalls. When slow it
 //    levels itself, the stick climbs or descends and left/right turns on the spot.
-//    Toggle with setDragon(); it takes precedence over realistic.
+//    Toggle with setDragon(); it takes precedence over realistic;
+//  - helicopter (the Cobra): the throttle is the collective (half holds a hover), the stick
+//    tilts the rotor and the helicopter goes the way it leans, levelling itself when let go.
+//    In a hover left/right turns on the spot; at speed it banks into turns. A gentle
+//    touchdown lands on the skids. Toggle with setHeli(); it takes precedence over both.
 // Three.js axes: x east, y up, z south. Aeroplane local axes: x = left, y = up, z = forward.
 
 import { Quaternion, Vector3, Matrix4 } from 'three';
@@ -39,11 +43,31 @@ const DRAGON_ACCEL = 0.7;          // 1/s, how quickly airspeed follows the thro
 const DRAGON_CLIMB = 8;            // m/s straight up or down at full stick in a hover
 const DRAGON_SPIN = 1.1;           // rad/s turning on the spot at full stick
 
+// Helicopter.
+export const HOVER_COLLECTIVE = 0.5;
+export const HELI_MAX_SPEED = 80;  // m/s (155 kt), level flight with the stick held fully forward
+const HELI_CRUISE = 40;            // m/s, the most speed carried over when switching to it
+const HELI_TILT_RATE = 1.0;        // rad/s at full stick; with the levelling below, full stick holds 0.5 rad
+const HELI_BANK_RATE = 1.6;        // full stick at speed holds 0.8 rad of bank
+const HELI_LEVEL = 2.0;            // 1/s, how hard it levels itself
+const HELI_SPIN = 1.2;             // rad/s turning on the spot at full stick in a hover
+const HELI_KV = 1.0;               // 1/s vertical damping: climb or sink ~10 m/s at full or no collective
+const HELI_KSIDE = 1.5;            // 1/s sideslip damping
+const HELI_DRAG = G * Math.tan(HELI_TILT_RATE / HELI_LEVEL) / (HELI_MAX_SPEED * HELI_MAX_SPEED);
+export const HELI_SKID = 1.45;     // m from the model origin down to the bottom of the skids
+const LAND_SINK = 4;               // m/s, the fastest descent that lands rather than crashes
+const LAND_SPEED = 12;             // m/s across the ground
+const LAND_TILT = 0.35;            // rad of pitch or bank
+
 const X = new Vector3(1, 0, 0);
 const Y = new Vector3(0, 1, 0);
 const Z = new Vector3(0, 0, 1);
 const tmpQ = new Quaternion();
 const tmpV = new Vector3();
+const tmpU = new Vector3();
+const tmpF = new Vector3();
+const tmpR = new Vector3();
+const tmpA = new Vector3();
 
 // Quaternion for heading (clockwise from north), pitch (nose up) and bank (right wing down), degrees.
 export function poseQuat(heading, pitch, bank) {
@@ -75,14 +99,16 @@ export function createFlight({ pos, heading, pitch = 0, bank = 0, speed = 85 }) 
     dropDir: 0,                             // which wing drops in a stall: +1 right, -1 left
     dragon: false,
     climb: 0,                               // dragon: vertical speed from flapping in a hover, m/s
-    hover: 0,                               // dragon: 0 = flying on the wing, 1 = hovering
+    hover: 0,                               // dragon and helicopter: 0 = flying, 1 = hovering
+    heli: false,
+    landed: false,                          // helicopter: resting on its skids
   };
 }
 
 // Switch models in flight, carrying the current speed over.
 export function setRealistic(s, on) {
   if (on === s.realistic) return;
-  if (s.dragon) {              // only remembered; it applies when the aeroplane is back
+  if (s.dragon || s.heli) {    // only remembered; it applies when the aeroplane is back
     s.realistic = on;
     return;
   }
@@ -115,6 +141,32 @@ export function setDragon(s, on) {
   s.dragon = on;
 }
 
+// Swap between the aeroplane (or the dragon) and the helicopter in flight. The helicopter
+// keeps the current speed up to HELI_CRUISE, level and with the collective at hover; the
+// aeroplane leaves it at cruise speed.
+export function setHeli(s, on) {
+  if (on === s.heli) return;
+  if (on) {
+    const speed = Math.min(s.realistic && !s.dragon ? s.vel.length() : s.speed, HELI_CRUISE);
+    flatForward(s, tmpF);
+    s.vel.copy(tmpF).multiplyScalar(speed);
+    s.speed = speed;
+    s.throttle = HOVER_COLLECTIVE;
+    s.dragon = false;
+    s.climb = 0;
+    s.landed = false;
+  } else {
+    s.speed = Math.max(s.speed, 85);
+    s.throttle = CRUISE_THROTTLE;
+    forward(s, s.vel).multiplyScalar(s.speed);
+    s.rates.pitch = s.rates.roll = s.rates.yaw = 0;
+    s.hover = 0;
+    s.landed = false;
+  }
+  s.alpha = s.stall = s.dropDir = 0;
+  s.heli = on;
+}
+
 const smoothstep = (e0, e1, x) => {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
   return t * t * (3 - 2 * t);
@@ -134,6 +186,12 @@ export function forward(s, out = new Vector3()) { return out.copy(Z).applyQuater
 export function up(s, out = new Vector3()) { return out.copy(Y).applyQuaternion(s.quat); }
 export function right(s, out = new Vector3()) { return out.copy(X).negate().applyQuaternion(s.quat); }
 
+// Horizontal unit vector along the nose (north if the nose points straight up or down).
+function flatForward(s, out) {
+  forward(s, out).setY(0);
+  return out.lengthSq() > 1e-6 ? out.normalize() : out.set(0, 0, -1);
+}
+
 // Bank angle (rad, right wing down positive) and pitch angle (rad, nose up positive).
 export function attitude(s) {
   const f = forward(s), r = right(s);
@@ -150,6 +208,7 @@ export function step(s, input, dt, groundAt) {
   s.stick.pitch += (input.pitch - s.stick.pitch) * k;
   s.stick.roll += (input.roll - s.stick.roll) * k;
   s.throttle = Math.max(0, Math.min(1, s.throttle + (input.throttle ?? 0) * THROTTLE_RATE * dt));
+  if (s.heli) return stepHeli(s, dt, groundAt);
   if (s.dragon) return stepDragon(s, dt, groundAt);
   return s.realistic ? stepRealistic(s, dt, groundAt) : stepArcade(s, dt, groundAt);
 }
@@ -208,6 +267,62 @@ function stepDragon(s, dt, groundAt) {
   s.alpha = s.stall = 0;
 
   if (s.pos.y - groundAt(s.pos.x, s.pos.z) < 1.5) s.crashed = true;
+  return s;
+}
+
+function stepHeli(s, dt, groundAt) {
+  const vh = Math.hypot(s.vel.x, s.vel.z);
+  const h = 1 - smoothstep(8, 20, vh);                // hover blend
+  s.hover = h;
+  let { pitch, bank } = attitude(s);
+
+  // Attitude: the stick asks for a tilt and it levels itself when let go. In a hover the
+  // wings stay level and left/right works the tail rotor instead. On the skids it sits level.
+  const stick = s.landed ? 0 : 1;
+  const pitchRate = stick * s.stick.pitch * HELI_TILT_RATE - HELI_LEVEL * pitch;
+  const rollRate = stick * s.stick.roll * HELI_BANK_RATE * (1 - h) - HELI_LEVEL * bank;
+  s.quat.multiply(tmpQ.setFromAxisAngle(X, -pitchRate * dt));
+  s.quat.multiply(tmpQ.setFromAxisAngle(Z, rollRate * dt));
+  ({ pitch, bank } = attitude(s));
+  const b = clamp(bank, -1.4, 1.4);
+  s.turnRate = stick * ((1 - h) * G * Math.tan(b) / Math.max(vh, 12) + h * s.stick.roll * HELI_SPIN);
+  s.quat.premultiply(tmpQ.setFromAxisAngle(Y, -s.turnRate * dt)).normalize();
+
+  // Rotor thrust along the body's up axis, scaled so the collective alone sets the climb
+  // whatever the tilt (arcade); the tilt then pushes it the way it leans.
+  up(s, tmpU);
+  const thrust = G * (s.throttle / HOVER_COLLECTIVE) / Math.max(tmpU.y, 0.5);
+  tmpA.copy(tmpU).multiplyScalar(thrust);
+  tmpA.y -= G;
+  flatForward(s, tmpF);
+  tmpR.crossVectors(tmpF, Y);                          // horizontal, to the right
+  const vf = s.vel.dot(tmpF), vr = s.vel.dot(tmpR);
+  tmpA.addScaledVector(tmpF, -HELI_DRAG * Math.abs(vf) * vf);
+  tmpA.addScaledVector(tmpR, -(HELI_KSIDE + HELI_DRAG * Math.abs(vr)) * vr);
+  tmpA.y -= HELI_KV * s.vel.y;
+  s.vel.addScaledVector(tmpA, dt);
+  s.pos.addScaledVector(s.vel, dt);
+
+  // Ground: a gentle, level touchdown lands on the skids; anything else is a crash.
+  const floor = groundAt(s.pos.x, s.pos.z) + HELI_SKID;
+  if (s.pos.y < floor) {
+    const gentle = s.vel.y > -LAND_SINK && vh < LAND_SPEED
+      && Math.abs(pitch) < LAND_TILT && Math.abs(bank) < LAND_TILT;
+    if (gentle) {
+      s.pos.y = floor;
+      s.vel.y = Math.max(0, s.vel.y);
+      const friction = Math.exp(-4 * dt);
+      s.vel.x *= friction;
+      s.vel.z *= friction;
+      s.landed = true;
+    } else {
+      s.crashed = true;
+    }
+  } else {
+    s.landed = s.landed && s.pos.y < floor + 0.05;
+  }
+  s.speed = s.vel.length();
+  s.vy = s.vel.y;
   return s;
 }
 
