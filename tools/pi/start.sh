@@ -18,7 +18,7 @@ if [ -z "$BROWSER" ]; then
 fi
 
 PORT=8765
-python3 -m http.server "$PORT" --bind 127.0.0.1 >/dev/null 2>&1 &
+python3 serve.py "$PORT" >/dev/null 2>&1 &
 SERVER=$!
 trap 'kill "$SERVER" 2>/dev/null' EXIT INT TERM
 sleep 1

@@ -8,6 +8,8 @@
 - Cobra flight model: throttle is the collective (50 % hovers), the stick tilts it and it
   goes the way it leans (to 80 m/s), self-levelling; turns on the spot in a hover, banks
   at speed; gentle touchdowns land on the skids. HUD shows the collective and "landed".
+- `npm run serve` and the Pi launcher use `tools/serve.py`, which sends `Cache-Control: no-cache`,
+  so a browser never runs new modules against cached old ones after an update.
 
 ## 2026-12-05 (Pi launcher)
 - `start.sh` runs Chromium with its own profile, so the game starts even when
