@@ -8,6 +8,10 @@
 - Cobra flight model: throttle is the collective (50 % hovers), the stick tilts it and it
   goes the way it leans (to 80 m/s), self-levelling; turns on the spot in a hover, banks
   at speed; gentle touchdowns land on the skids. HUD shows the collective and "landed".
+- Cobra weapons: Space fires the chin gun; F fires unlimited rockets from the pods in turn,
+  with motor glow, smoke trails, a fireball, flash (high detail) and sounds. A burst pops
+  every balloon within 10 m.
+- Guns no longer bank rounds while the trigger is up: the first shot leaves on the press.
 - `npm run serve` and the Pi launcher use `tools/serve.py`, which sends `Cache-Control: no-cache`,
   so a browser never runs new modules against cached old ones after an update.
 

@@ -1,5 +1,5 @@
 // Synthesised sound (Web Audio): piston engine, guns, balloon bangs, crash, for the
-// dragon wing flaps and the roar of its fire, and for the Cobra its rotor and turbines.
+// dragon wing flaps and the roar of its fire, and for the Cobra its rotor, turbines and rockets.
 // Nothing plays until the first key press; browsers block audio before a user gesture.
 
 const SPEED_OF_SOUND = 343;
@@ -261,6 +261,25 @@ export class Audio {
     if (!this.running) return;
     const { gain } = this.place(pos, 25);
     this.flameOut.gain.setTargetAtTime(on ? 0.55 * gain : 0, this.ctx.currentTime, on ? 0.05 : 0.15);
+  }
+
+  // A rocket leaving its pod: a thump and the motor's hiss for its one-second burn.
+  rocket(pos) {
+    if (!this.running) return;
+    const { gain, delay } = this.place(pos, 20);
+    const t = this.ctx.currentTime + delay;
+    this.tone(t, 0.15, 'sine', 120, 48, 0.6 * gain);
+    this.noiseHit(t, 1.0, 'bandpass', 3200, 1400, 0.45 * gain);
+  }
+
+  // A rocket bursting: sharp crack, then a rolling boom.
+  explosion(pos) {
+    if (!this.running) return;
+    const { gain, delay } = this.place(pos, 150);
+    const t = this.ctx.currentTime + delay;
+    this.noiseHit(t, 0.12, 'highpass', 4000, 1200, 0.7 * gain);
+    this.noiseHit(t, 1.5, 'lowpass', 2600, 90, 1.0 * gain);
+    this.tone(t, 1.3, 'sine', 68, 24, 1.0 * gain);
   }
 
   crash(pos) {

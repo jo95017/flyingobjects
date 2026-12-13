@@ -23,7 +23,8 @@ Open <http://127.0.0.1:8765/> in a desktop browser with WebGL 2.
 | ↑ / ↓ | Stick forward (nose down) / back (nose up) |
 | ← / → | Roll left / right. The rudder is automatic, so banking turns the aeroplane. |
 | = / - | More / less throttle (also numpad + / −) |
-| Space | Fire the wing guns (on the dragon: breathe fire) |
+| Space | Fire the wing guns (on the dragon: breathe fire; on the Cobra: the chin gun) |
+| F | Cobra only: fire rockets |
 | 1 | Cockpit: instrument panel and reflector gunsight |
 | 2 | Chase: above and behind |
 | 3 / 4 / 5 | Left / front / right |
@@ -56,7 +57,10 @@ The stick tilts it, and it goes the way it leans, up to 80 m/s (155 kt) with the
 held fully down; let go and it levels itself and coasts, pull back to flare to a stop.
 In a hover left/right turns it on the spot; at speed it banks into turns. Come down
 gently (under 4 m/s, slow and level) and it lands on its skids; raise the collective
-to lift off. R does not apply to it. The chin gun (Space) and rockets (F) are still to come.
+to lift off. R does not apply to it. Space fires the chin gun; F fires rockets from the
+stub-wing pods, left and right in turn, four a second for as long as you hold it. Each
+rocket boosts for about a second on a smoke trail and bursts on a balloon, on the ground or
+after about 4.5 s, popping every balloon within 10 m.
 
 **Arcade flight** (the default) is forgiving: the aeroplane goes exactly where
 the nose points, holds height at any speed, and turns cost no energy.

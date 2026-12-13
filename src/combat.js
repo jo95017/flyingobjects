@@ -1,5 +1,5 @@
-// Balloon targets, guns, tracers, hit detection (bullets and dragon fire) and pop
-// explosions (sounds in audio.js).
+// Balloon targets, guns, tracers, hit detection (bullets, dragon fire and rocket blasts)
+// and pop explosions (sounds in audio.js).
 
 import * as THREE from 'three';
 import { mergeByMaterial } from './merge.js';
@@ -11,6 +11,11 @@ const RESPAWN = 25;            // s until a popped balloon reappears
 const CONVERGE = 220;          // m, guns converge on the boresight here
 // Wing gun muzzles, aeroplane local space (x left, y up, z forward).
 const GUNS = [new THREE.Vector3(2.04, -0.17, 1.88), new THREE.Vector3(-2.04, -0.17, 1.88)];
+
+// World velocity of the firing vehicle: the helicopter's own, else along the nose.
+export function carrierVelocity(s) {
+  return s.heli ? s.vel.clone() : new THREE.Vector3(0, 0, s.speed).applyQuaternion(s.quat);
+}
 
 // Segment p0->p1 against a sphere: true if they touch.
 export function segmentHitsSphere(p0, p1, c, r) {
@@ -82,19 +87,23 @@ export class Combat {
 
   get remaining() { return this.balloons.filter((b) => b.alive).length; }
 
-  fire(s, dt, firing) {
+  // guns: muzzle positions in the vehicle's local space, fired in turn (default: the
+  // aeroplane's wing guns). The first round goes as soon as the trigger is pressed.
+  fire(s, dt, firing, guns = GUNS) {
+    if (!firing || s.crashed) {
+      this.cooldown = Math.max(0, this.cooldown - dt);   // idle time does not bank rounds
+      return;
+    }
     this.cooldown -= dt;
-    if (!firing || s.crashed) return;
     while (this.cooldown <= 0) {
       this.cooldown += FIRE_INTERVAL;
-      const local = GUNS[this.gunIndex];
-      this.gunIndex = 1 - this.gunIndex;
+      this.gunIndex = (this.gunIndex + 1) % guns.length;
+      const local = guns[this.gunIndex];
       const muzzle = local.clone().applyQuaternion(s.quat).add(s.pos);
       // Aim each gun at the convergence point straight ahead of the nose.
       const aim = new THREE.Vector3(0, 0, CONVERGE).applyQuaternion(s.quat).add(s.pos);
       const dir = aim.sub(muzzle).normalize();
-      const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(s.quat);
-      const vel = dir.multiplyScalar(MUZZLE_SPEED).addScaledVector(fwd, s.speed);
+      const vel = dir.multiplyScalar(MUZZLE_SPEED).add(carrierVelocity(s));
       const mesh = new THREE.Mesh(this.tracerGeo, this.tracerMat);
       mesh.position.copy(muzzle);
       mesh.lookAt(muzzle.clone().add(vel));
@@ -168,17 +177,35 @@ export class Combat {
     }
   }
 
-  // Pops the first live balloon the segment p0->p1 (thickened by `radius`) touches.
-  strike(p0, p1, radius, time) {
+  // The first live balloon the segment p0->p1 (thickened by `radius`) touches, or null.
+  touches(p0, p1, radius) {
     for (const b of this.balloons) {
       if (!b.alive) continue;
       const sc = b.root.scale.x;
-      if (b.hit.some((h) => segmentHitsSphere(p0, p1, h.world, h.r * sc + radius))) {
+      if (b.hit.some((h) => segmentHitsSphere(p0, p1, h.world, h.r * sc + radius))) return b;
+    }
+    return null;
+  }
+
+  // Pops the first live balloon the segment p0->p1 (thickened by `radius`) touches.
+  strike(p0, p1, radius, time) {
+    const b = this.touches(p0, p1, radius);
+    if (b) this.pop(b, time);
+    return Boolean(b);
+  }
+
+  // A rocket bursting at `centre`: pops every live balloon within `radius` of it.
+  blast(centre, radius, time) {
+    let popped = 0;
+    for (const b of this.balloons) {
+      if (!b.alive) continue;
+      const sc = b.root.scale.x;
+      if (b.hit.some((h) => h.world.distanceTo(centre) <= h.r * sc + radius)) {
         this.pop(b, time);
-        return true;
+        popped++;
       }
     }
-    return false;
+    return popped;
   }
 
   // Dragon fire: every particle still hot enough pops what it touches.

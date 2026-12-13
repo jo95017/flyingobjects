@@ -415,3 +415,105 @@ test('switching between all three vehicles carries sensible speeds', () => {
   run(s, { pitch: 0, roll: 0 }, 2);
   assert.equal(s.crashed, false);
 });
+
+import { Combat } from '../src/combat.js';
+import { Rockets, BURN, LIFE, BLAST_RADIUS } from '../src/rockets.js';
+
+const quietAudio = { gun() {}, pop() {}, rocket() {}, explosion() {} };
+
+// A Combat with real balloons: one sphere of radius 3 m each, at the given positions (three.js space).
+function combatWith(positions) {
+  const gltf = new THREE.Group();
+  const proto = new THREE.Group();
+  proto.name = 'Balloon_Pig';
+  gltf.add(proto);
+  const world = { balloons: positions.map(([x, y, z], i) => ({
+    name: `B${i}`, model: 'Pig', pos: [x, -z, y], yaw: 0, hit: [[0, 0, 0, 3]] })) };
+  const c = new Combat(new THREE.Group(), gltf, world, quietAudio, { debris: 2 });
+  c.update(0, 0, true, () => 0);                  // place the hit spheres
+  return c;
+}
+
+test('rocket blast pops every balloon within the radius and no others', () => {
+  const c = combatWith([[0, 100, 0], [0, 100, BLAST_RADIUS + 2], [0, 100, 40]]);
+  const popped = c.blast(new Vector3(0, 100, 0), BLAST_RADIUS, 1);
+  assert.equal(popped, 2);
+  assert.deepEqual(c.balloons.map((b) => b.alive), [false, false, true]);
+});
+
+test('guns: idle time does not bank rounds; the first press fires one at once', () => {
+  const c = combatWith([]);
+  const s = createFlight({ pos: [0, 500, 0], heading: 0 });
+  for (let i = 0; i < 600; i++) c.fire(s, 1 / 60, false);
+  c.fire(s, 1 / 60, true);
+  assert.equal(c.bullets.length, 1);
+  for (let i = 0; i < 60; i++) c.fire(s, 1 / 60, true);
+  assert.ok(c.bullets.length >= 14 && c.bullets.length <= 16, `rounds in 1 s: ${c.bullets.length}`);
+});
+
+test('cobra gun fires from its single muzzle with the helicopter velocity added', () => {
+  const c = combatWith([]);
+  const s = heliAt(30);
+  const muzzle = new Vector3(0, -0.69, 5.05);
+  c.fire(s, 1 / 60, true, [muzzle]);
+  c.fire(s, 0.1, true, [muzzle]);
+  assert.equal(c.bullets.length, 2);
+  for (const b of c.bullets) assert.ok(Math.abs(b.pos.x) < 1e-9, 'both from the centreline');
+  assert.ok(c.bullets[0].vel.z < -830, `muzzle speed plus 30 m/s forward: ${c.bullets[0].vel.z}`);
+});
+
+const pods = [new Vector3(1.06, -0.48, 1.01), new Vector3(-1.06, -0.48, 1.01)];
+function rocketRig(touch = () => null) {
+  const blasts = [];
+  const combat = { touches: touch, blast: (at, r) => { blasts.push({ at: at.clone(), r }); return 0; } };
+  return { r: new Rockets(new THREE.Group(), combat, quietAudio, { light: false }), blasts };
+}
+
+test('rockets: one at once on F, then every 0.25 s, from the pods in turn', () => {
+  const { r } = rocketRig();
+  const s = heliAt(0, 2000);
+  for (let i = 0; i < 300; i++) r.fire(s, 1 / 60, false, pods);
+  r.fire(s, 1 / 60, true, pods);
+  assert.equal(r.count, 1);
+  assert.ok(r.rockets[0].pos.x < -1, 'first from the left pod (west, heading north)');
+  for (let i = 0; i < 59; i++) r.fire(s, 1 / 60, true, pods);
+  assert.ok(r.count >= 4 && r.count <= 5, `rockets in 1 s: ${r.count}`);
+  assert.ok(r.rockets[1].pos.x > 1, 'second from the right pod');
+});
+
+test('rockets: boost for BURN seconds leaving smoke, then coast and burst in the air', () => {
+  const { r, blasts } = rocketRig();
+  const s = heliAt(0, 2000);
+  r.fire(s, 1 / 60, true, pods);
+  const rocket = r.rockets[0];
+  let t = 0;
+  for (; t < BURN + 0.05; t += 1 / 60) r.update(1 / 60, t, () => 0);
+  const speed = rocket.vel.length();
+  assert.ok(speed > 270 && speed < 310, `speed after the burn ${speed}`);
+  const smoke = r.cloud.ps.filter((p) => p.kind === 'smoke').length;
+  assert.ok(smoke > 40 && smoke < 60, `a puff every 3 m along the ~150 m boost: ${smoke}`);
+  for (; t < 2; t += 1 / 60) r.update(1 / 60, t, () => 0);
+  assert.equal(r.cloud.ps.filter((p) => p.kind === 'smoke').length, smoke, 'no new smoke after burn-out');
+  for (; t < LIFE + 0.1; t += 1 / 60) r.update(1 / 60, t, () => 0);
+  assert.equal(r.count, 0);
+  assert.equal(blasts.length, 1, 'air burst at the end of its flight');
+  assert.ok(blasts[0].at.z < -1000 && blasts[0].r === BLAST_RADIUS, JSON.stringify(blasts[0]));
+});
+
+test('rockets: burst on a balloon they touch, and on the ground', () => {
+  const hitAhead = (p0, p1) => (p1.z < -150 ? {} : null);
+  const hit = rocketRig(hitAhead);
+  const s = heliAt(0, 2000);
+  hit.r.fire(s, 1 / 60, true, pods);
+  for (let t = 0; t < 2 && hit.r.count; t += 1 / 60) hit.r.update(1 / 60, t, () => 0);
+  assert.equal(hit.blasts.length, 1);
+  assert.ok(hit.blasts[0].at.z < -150 && hit.blasts[0].at.z > -160, `burst where it touched: ${hit.blasts[0].at.z}`);
+
+  const ground = rocketRig();
+  const dive = heliAt(0, 300);
+  dive.quat.multiply(new THREE.Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 0.6));   // nose down
+  ground.r.fire(dive, 1 / 60, true, pods);
+  for (let t = 0; t < 3 && ground.r.count; t += 1 / 60) ground.r.update(1 / 60, t, () => 100);
+  assert.equal(ground.blasts.length, 1);
+  assert.ok(Math.abs(ground.blasts[0].at.y - 100.5) < 1e-6, `burst on the ground: ${ground.blasts[0].at.y}`);
+});

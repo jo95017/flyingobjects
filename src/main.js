@@ -18,6 +18,7 @@ import { mergeByMaterial } from './merge.js';
 import { DragonModel, RIDER_EYE, RIDER_PITCH } from './dragon.js';
 import { Flames } from './flames.js';
 import { CobraModel, GUNNER_EYE, GUNNER_PITCH, MAIN_ROTOR_HZ } from './cobra.js';
+import { Rockets } from './rockets.js';
 
 const params = new URLSearchParams(location.search);
 const POSE = params.get('pose');
@@ -32,6 +33,7 @@ const QUALITY = {
     pixelRatio: Math.min(window.devicePixelRatio, 1.5), msaa: 4, shadows: true, logDepth: true,
     terrainStride: 1, farStride: 4, scatterRadius: Infinity, broadleaf: 'Broadleaf', debris: 140,
     flames: { max: 240, rate: 200, light: true },
+    rockets: { maxParticles: 1500, trailSpacing: 3, light: true },
   },
   // Trees only within 1.5 km, simpler broadleaf, coarser terrain, no shadows or MSAA,
   // 0.75x resolution, and no logarithmic depth (it defeats early depth testing).
@@ -39,6 +41,7 @@ const QUALITY = {
     pixelRatio: 0.75, msaa: 0, shadows: false, logDepth: false,
     terrainStride: 2, farStride: 8, scatterRadius: 1500, broadleaf: 'BroadleafLow', debris: 60,
     flames: { max: 120, rate: 100, light: false },
+    rockets: { maxParticles: 600, trailSpacing: 6, light: false },
   },
 };
 const qualityName = params.get('quality') ?? 'high';
@@ -148,6 +151,10 @@ function showVehicle() {
 
 const audio = new Audio();
 const combat = new Combat(scene, balloonsGltf.scene, world, audio, { debris: quality.debris });
+const rockets = new Rockets(scene, combat, audio, quality.rockets);
+// Cobra firing points in its local space: the chin gun and the two rocket pods.
+const cobraGun = [cobra.muzzle.position.clone()];
+const cobraPods = cobra.pods.map((p) => p.position.clone());
 const views = new Views(camera, world);
 const minimap = new Minimap(document.getElementById('minimap'), heightfield.size);
 const balloonColours = new Map(combat.balloons.map((b) => [b, b.color.getStyle()]));
@@ -218,7 +225,8 @@ function frame() {
         - (keys.has('Minus') || keys.has('NumpadSubtract') ? 1 : 0),
     };
     step(flight, input, dt, groundAt);
-    combat.fire(flight, dt, keys.has('Space') && vehicle === 'plane');
+    combat.fire(flight, dt, keys.has('Space') && vehicle !== 'dragon', vehicle === 'cobra' ? cobraGun : undefined);
+    rockets.fire(flight, dt, keys.has('KeyF') && vehicle === 'cobra', cobraPods);
     if (flight.crashed) {
       if (!crashTime) {
         crashTime = time;
@@ -230,6 +238,8 @@ function frame() {
     }
   }
   combat.update(dt, time, frozen, groundAt);
+  rockets.update(dt, time, groundAt);
+  rockets.setScale(camera, renderer.domElement.height);
 
   const body = bodies[vehicle];
   body.position.copy(flight.pos);
@@ -320,6 +330,7 @@ window.__game = {
   get flight() { return flight; },
   get combat() { return combat; },
   get flames() { return flames; },
+  rockets,
   get audio() { return audio; },
   get realistic() { return realistic; },
   get isDragon() { return vehicle === 'dragon'; },
