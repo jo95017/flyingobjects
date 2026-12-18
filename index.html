@@ -21,6 +21,7 @@
       position: fixed; top: 40%; width: 100%; text-align: center; color: #fff; pointer-events: none;
       font: 700 34px system-ui, sans-serif; text-shadow: 0 2px 6px rgba(0,0,0,.6);
     }
+    #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
     #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #fff; font: 600 18px system-ui; }
     #minimap {
       position: fixed; top: max(12px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right));
@@ -45,6 +46,7 @@
   <div id="loading">Loading…</div>
   <div id="hud"></div>
   <canvas id="minimap"></canvas>
+  <div id="flash"></div>
   <div id="msg"></div>
   <div id="help">Arrows: stick · = / −: throttle · Space: guns · 1 cockpit · 2 chase · 3 left · 4 front · 5 right · 6 above · 7 below · 8 fly-by · 9 orbit · R: realistic flight on/off · D: aeroplane → dragon (Space breathes fire) → Cobra (F fires rockets) · Enter: restart</div>
   <script type="module" src="./src/main.js"></script>

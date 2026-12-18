@@ -1,6 +1,7 @@
 // Balloon Patrol: entry point, render loop, input and HUD.
 // URL flags: ?pose=chase|cockpit freezes the sim at a dream-loop target pose; ?clean hides the HUD;
-// ?quality=low for small GPUs such as the Raspberry Pi 5; ?vehicle=dragon|cobra starts on that vehicle.
+// ?quality=low for small GPUs such as the Raspberry Pi 5; ?vehicle=dragon|cobra starts on that vehicle;
+// ?baddy=off leaves out Grumbles the thundercloud.
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -19,6 +20,7 @@ import { DragonModel, RIDER_EYE, RIDER_PITCH } from './dragon.js';
 import { Flames } from './flames.js';
 import { CobraModel, GUNNER_EYE, GUNNER_PITCH, MAIN_ROTOR_HZ } from './cobra.js';
 import { Rockets } from './rockets.js';
+import { Thundercloud, jolt } from './cloud.js';
 
 const params = new URLSearchParams(location.search);
 const POSE = params.get('pose');
@@ -27,6 +29,8 @@ if (params.has('clean')) document.body.classList.add('clean');
 const VEHICLES = ['plane', 'dragon', 'cobra'];     // D cycles through them in this order
 const VEHICLE = params.get('vehicle') ?? 'plane';
 if (!VEHICLES.includes(VEHICLE)) throw new Error(`unknown vehicle ${VEHICLE}`);
+const BADDY = params.get('baddy') ?? 'on';
+if (!['on', 'off'].includes(BADDY)) throw new Error(`unknown baddy ${BADDY}: use on or off`);
 
 const QUALITY = {
   high: {
@@ -34,6 +38,7 @@ const QUALITY = {
     terrainStride: 1, farStride: 4, scatterRadius: Infinity, broadleaf: 'Broadleaf', debris: 140,
     flames: { max: 240, rate: 200, light: true },
     rockets: { maxParticles: 1500, trailSpacing: 3, light: true },
+    cloud: { segments: [14, 10] },
   },
   // Trees only within 1.5 km, simpler broadleaf, coarser terrain, no shadows or MSAA,
   // 0.75x resolution, and no logarithmic depth (it defeats early depth testing).
@@ -42,6 +47,7 @@ const QUALITY = {
     terrainStride: 2, farStride: 8, scatterRadius: 1500, broadleaf: 'BroadleafLow', debris: 60,
     flames: { max: 120, rate: 100, light: false },
     rockets: { maxParticles: 600, trailSpacing: 6, light: false },
+    cloud: { segments: [6, 4] },
   },
 };
 const qualityName = params.get('quality') ?? 'high';
@@ -157,6 +163,9 @@ const cobraGun = [cobra.muzzle.position.clone()];
 const cobraPods = cobra.pods.map((p) => p.position.clone());
 const views = new Views(camera, world);
 const minimap = new Minimap(document.getElementById('minimap'), heightfield.size);
+const cloud = BADDY === 'on' ? new Thundercloud(scene, audio, quality.cloud) : null;
+if (cloud) combat.targets.push(cloud);
+const flash = document.getElementById('flash');
 const balloonColours = new Map(combat.balloons.map((b) => [b, b.color.getStyle()]));
 
 // ---- state
@@ -225,6 +234,7 @@ function frame() {
         - (keys.has('Minus') || keys.has('NumpadSubtract') ? 1 : 0),
     };
     step(flight, input, dt, groundAt);
+    if (cloud?.update(dt, time, flight, groundAt)) jolt(flight);
     combat.fire(flight, dt, keys.has('Space') && vehicle !== 'dragon', vehicle === 'cobra' ? cobraGun : undefined);
     rockets.fire(flight, dt, keys.has('KeyF') && vehicle === 'cobra', cobraPods);
     if (flight.crashed) {
@@ -298,6 +308,8 @@ function frame() {
     `Alt    ${inst.altFt.toFixed(0).padStart(5)} ft`,
     `${vehicle === 'cobra' ? 'Coll' : 'Thr '}   ${(flight.throttle * 100).toFixed(0).padStart(4)} %`,
     `Popped ${combat.score}   Left ${combat.remaining}`,
+    ...(cloud ? [cloud.alive ? `Grumbles  ${cloud.hitsToGo} hits to go${cloud.charging ? '  rumbling!' : ''}`
+      : `Grumbles  back in ${Math.ceil(cloud.respawnAt - time)} s`] : []),
     vehicle === 'plane' ? `Flight ${realistic ? 'realistic' : 'arcade'} (R)`
       : `${vehicle === 'dragon' ? 'Dragon' : 'Cobra'} ${flight.landed ? 'landed' : flight.hover > 0.5 ? 'hovering' : 'flying'} (D)`,
     `FPS    ${stats.fps.toFixed(0).padStart(4)}   ${qualityName} detail`,
@@ -308,7 +320,9 @@ function frame() {
   minimap.draw(
     { x: flight.pos.x, z: flight.pos.z, heading: Math.atan2(fwd.x, -fwd.z) },
     combat.balloons.map((b) => ({ name: b.name, x: b.root.position.x, z: b.root.position.z, alive: b.alive, color: balloonColours.get(b) })),
+    cloud?.pos ? { x: cloud.pos.x, z: cloud.pos.z, alive: cloud.alive, scrambled: cloud.scramble > 0 } : null,
   );
+  if (cloud) flash.style.opacity = (0.8 * cloud.flash).toFixed(2);
 
   composer.render(dt);
 
@@ -331,6 +345,7 @@ window.__game = {
   get combat() { return combat; },
   get flames() { return flames; },
   rockets,
+  cloud,
   get audio() { return audio; },
   get realistic() { return realistic; },
   get isDragon() { return vehicle === 'dragon'; },

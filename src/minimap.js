@@ -1,5 +1,6 @@
 // Round, heading-up minimap: terrain, balloons in range as dots, and rim arrows
-// pointing towards balloons out of range.
+// pointing towards balloons out of range. The thundercloud shows as a grey cloud (or a
+// grey arrow), and its zap fills the map with static for a few seconds.
 
 const RANGE = 2500;          // metres from centre to rim
 const MAP_PX = 512;          // downscaled terrain image
@@ -10,6 +11,26 @@ export function toMap(dx, dz, heading, scale) {
   const c = Math.cos(heading), s = Math.sin(heading);
   // rotate anticlockwise by the heading so the direction of flight points up (-y on screen)
   return { x: (dx * c + dz * s) * scale, y: (dz * c - dx * s) * scale };
+}
+
+// A triangle on the rim at screen offset p (from the centre), pointing towards it.
+function rimArrow(ctx, r, p, color) {
+  const ang = Math.atan2(p.y, p.x);
+  const rr = r - 10;
+  ctx.save();
+  ctx.translate(r + Math.cos(ang) * rr, r + Math.sin(ang) * rr);
+  ctx.rotate(ang);
+  ctx.beginPath();
+  ctx.moveTo(7, 0);
+  ctx.lineTo(-5, -5);
+  ctx.lineTo(-5, 5);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = '#fff';
+  ctx.stroke();
+  ctx.restore();
 }
 
 export class Minimap {
@@ -32,7 +53,8 @@ export class Minimap {
   }
 
   // plane: { x, z, heading }  balloons: [{ name, x, z, alive, color (css) }]
-  draw(plane, balloons) {
+  // cloud: { x, z, alive, scrambled } or null
+  draw(plane, balloons, cloud = null) {
     const ctx = this.ctx;
     const dpr = window.devicePixelRatio || 1;
     const size = this.canvas.clientWidth;
@@ -96,23 +118,36 @@ export class Minimap {
         ctx.strokeStyle = '#fff';
         ctx.stroke();
       } else {
-        // Arrow on the rim pointing towards the balloon.
-        const ang = Math.atan2(p.y, p.x);
-        const rr = r - 10;
-        ctx.save();
-        ctx.translate(r + Math.cos(ang) * rr, r + Math.sin(ang) * rr);
-        ctx.rotate(ang);
+        rimArrow(ctx, r, p, b.color);
+      }
+    }
+    if (cloud?.alive) {
+      const dx = cloud.x - plane.x, dz = cloud.z - plane.z;
+      const p = toMap(dx, dz, plane.heading, scale);
+      if (Math.hypot(dx, dz) <= RANGE) {
+        // Three overlapping puffs.
         ctx.beginPath();
-        ctx.moveTo(7, 0);
-        ctx.lineTo(-5, -5);
-        ctx.lineTo(-5, 5);
-        ctx.closePath();
-        ctx.fillStyle = b.color;
+        for (const [ox, oy, rad] of [[-5, 1, 4.5], [5, 1, 4.5], [0, -2, 6]]) {
+          ctx.moveTo(r + p.x + ox + rad, r + p.y + oy);
+          ctx.arc(r + p.x + ox, r + p.y + oy, rad, 0, Math.PI * 2);
+        }
+        ctx.fillStyle = '#80858f';
         ctx.fill();
         ctx.lineWidth = 1.2;
-        ctx.strokeStyle = '#fff';
+        ctx.strokeStyle = '#25272c';
         ctx.stroke();
-        ctx.restore();
+      } else {
+        rimArrow(ctx, r, p, '#80858f');
+      }
+    }
+    if (cloud?.scrambled) {
+      // Static: a grey wash and random bright and dark streaks.
+      ctx.fillStyle = 'rgba(50,50,55,0.7)';
+      ctx.fillRect(0, 0, size, size);
+      for (let k = 0; k < 40; k++) {
+        const g = Math.floor(Math.random() * 255);
+        ctx.fillStyle = `rgba(${g},${g},${g},0.8)`;
+        ctx.fillRect(Math.random() * size, Math.random() * size, 4 + Math.random() * 30, 1 + Math.random() * 2);
       }
     }
     ctx.restore();

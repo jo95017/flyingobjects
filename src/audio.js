@@ -1,5 +1,6 @@
 // Synthesised sound (Web Audio): piston engine, guns, balloon bangs, crash, for the
-// dragon wing flaps and the roar of its fire, and for the Cobra its rotor, turbines and rockets.
+// dragon wing flaps and the roar of its fire, for the Cobra its rotor, turbines and rockets,
+// and the thundercloud's rumble and zap.
 // Nothing plays until the first key press; browsers block audio before a user gesture.
 
 const SPEED_OF_SOUND = 343;
@@ -280,6 +281,25 @@ export class Audio {
     this.noiseHit(t, 0.12, 'highpass', 4000, 1200, 0.7 * gain);
     this.noiseHit(t, 1.5, 'lowpass', 2600, 90, 1.0 * gain);
     this.tone(t, 1.3, 'sine', 68, 24, 1.0 * gain);
+  }
+
+  // Grumbles the thundercloud charging up: a low rolling rumble.
+  thunder(pos) {
+    if (!this.running) return;
+    const { gain, delay } = this.place(pos, 200);
+    const t = this.ctx.currentTime + delay;
+    this.noiseHit(t, 1.8, 'lowpass', 500, 60, 0.9 * gain);
+    this.tone(t, 1.6, 'sine', 55, 30, 0.6 * gain);
+  }
+
+  // Its lightning zap: a sharp crack, a sizzle and a short boom.
+  zap(pos) {
+    if (!this.running) return;
+    const { gain, delay } = this.place(pos, 150);
+    const t = this.ctx.currentTime + delay;
+    this.noiseHit(t, 0.08, 'highpass', 6000, 2000, 0.9 * gain);
+    this.noiseHit(t, 0.5, 'bandpass', 3000, 600, 0.5 * gain);
+    this.tone(t, 0.9, 'sine', 80, 28, 0.7 * gain);
   }
 
   crash(pos) {
