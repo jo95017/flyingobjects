@@ -2,7 +2,7 @@
 // URL flags: ?pose=chase|cockpit freezes the sim at a dream-loop target pose; ?clean hides the HUD;
 // ?quality=low for small GPUs such as the Raspberry Pi 5; ?vehicle=dragon|cobra starts on that vehicle;
 // ?baddy=off leaves out the baddies (the Grumbles thunderclouds and Captain Gasbag the airship);
-// ?clouds=1..6 sets how many clouds (default 3); ?gasbag=off leaves out just the airship.
+// ?clouds=1..6 sets how many clouds (default 1); ?gasbag=off leaves out just the airship.
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -36,7 +36,7 @@ const VEHICLE = params.get('vehicle') ?? 'plane';
 if (!VEHICLES.includes(VEHICLE)) throw new Error(`unknown vehicle ${VEHICLE}`);
 const BADDY = params.get('baddy') ?? 'on';
 if (!['on', 'off'].includes(BADDY)) throw new Error(`unknown baddy ${BADDY}: use on or off`);
-const CLOUDS = Number(params.get('clouds') ?? 3);
+const CLOUDS = Number(params.get('clouds') ?? 1);
 if (!Number.isInteger(CLOUDS) || CLOUDS < 1 || CLOUDS > 6) throw new Error(`unknown clouds ${params.get('clouds')}: use 1 to 6`);
 const GASBAG = params.get('gasbag') ?? 'on';
 if (!['on', 'off'].includes(GASBAG)) throw new Error(`unknown gasbag ${GASBAG}: use on or off`);

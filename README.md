@@ -79,9 +79,9 @@ up) and covers 2.5 km. Balloons in range show as coloured dots; those further
 away show as arrows on the rim pointing towards them. Below it is the nearest
 balloon and its distance.
 
-**Grumbles**, a sulky grey thundercloud with a grumpy face, is the first baddy, and
-there are three of him. Each chases you at about 20 m/s: he catches a hovering Cobra,
-but the aeroplane or a dragon at full tilt can leave him behind. Each shows on the
+**Grumbles**, a sulky grey thundercloud with a grumpy face, is the first baddy. He
+chases you at about 20 m/s: he catches a hovering Cobra,
+but the aeroplane or a dragon at full tilt can leave him behind. He shows on the
 minimap as a grey cloud, or a grey arrow on the rim when he is far away. Come within
 350 m and he rumbles, darkens and flickers for a second and a half, then throws
 a lightning zap. A zap never crashes you: it gives a small jolt and a dip in speed,
@@ -109,7 +109,7 @@ fade out beyond about 1.5 km and vanish when the baddy is behind you; the minima
 where the others are. The scoreboard at the top of the screen,
 `YOU 3   THEM 1`, counts the clouds you have burst and the times you have deflated
 Captain Gasbag against the times the baddies have brought you down, for as long as the
-page is open. Add `?clouds=1` (up to 6) to the address to change how many clouds there
+page is open. Add `?clouds=3` (1 to 6) to the address to change how many clouds there
 are, `?gasbag=off` to leave out Captain Gasbag, or `?baddy=off` to fly without any baddies.
 
 **Captain Gasbag**, the second baddy, is a fat red-and-cream striped airship with big
@@ -155,8 +155,8 @@ It holds the game, its assets, only the Three.js files the game imports, a
 `cd balloon-patrol && ./start.sh`. Nothing needs installing.
 
 Debug URL flags: `?pose=chase` or `?pose=cockpit` freezes the game at a
-reference pose (with no airship), `?clean` hides the HUD, `?clouds=N` (1 to 6) sets how
-many thunderclouds there are, `?gasbag=off` leaves out the airship and `?baddy=off` leaves
+reference pose (with no airship), `?clean` hides the HUD, `?clouds=N` (1 to 6, default 1) sets
+how many thunderclouds there are, `?gasbag=off` leaves out the airship and `?baddy=off` leaves
 out all the baddies.
 
 ## Rebuilding the assets
