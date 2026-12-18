@@ -1,6 +1,7 @@
 // Synthesised sound (Web Audio): piston engine, guns, balloon bangs, crash, for the
 // dragon wing flaps and the roar of its fire, for the Cobra its rotor, turbines and rockets,
-// the thundercloud's rumble and zap, and the dragon's yelps when it falls.
+// the thundercloud's rumble and zap, the dragon's yelps when it falls, and the airship's
+// putter and its raspberry as it deflates.
 // Nothing plays until the first key press; browsers block audio before a user gesture.
 
 const SPEED_OF_SOUND = 343;
@@ -145,6 +146,26 @@ export class Audio {
     });
     r.out.connect(this.master);
     this.rotor = r;
+
+    // Airship putter: a low square wave, low-passed and chopped at a slow, lazy firing rate.
+    this.putter = ctx.createGain();
+    this.putter.gain.value = 0;
+    const chug = ctx.createGain();
+    chug.gain.value = 0.5;
+    const putt = ctx.createOscillator();
+    putt.type = 'square';
+    putt.frequency.value = 42;
+    const puttFilter = ctx.createBiquadFilter();
+    puttFilter.type = 'lowpass';
+    puttFilter.frequency.value = 280;
+    const beat = ctx.createOscillator();
+    beat.frequency.value = 7;
+    const beatDepth = ctx.createGain();
+    beatDepth.gain.value = 0.5;
+    beat.connect(beatDepth).connect(chug.gain);
+    putt.connect(puttFilter).connect(chug).connect(this.putter).connect(this.master);
+    putt.start();
+    beat.start();
   }
 
   // Distance attenuation and arrival delay for a sound made now at world position p.
@@ -183,6 +204,13 @@ export class Audio {
     const { gain } = this.place(pos, 25);
     const level = running ? (0.35 + 0.3 * power) * spin * gain : 0;
     r.out.gain.setTargetAtTime(level, t, running ? 0.1 : 0.05);
+  }
+
+  // The airship's engine, at pos, on or off.
+  setPutter(pos, on) {
+    if (!this.running) return;
+    const { gain } = this.place(pos, 40);
+    this.putter.gain.setTargetAtTime(on ? 0.3 * gain : 0, this.ctx.currentTime, 0.2);
   }
 
   noiseHit(start, duration, type, f0, f1, level) {
@@ -311,6 +339,53 @@ export class Audio {
     this.tone(t, 0.07, 'triangle', 520 * pitch, 1250 * pitch, 0.5 * gain);
     this.tone(t + 0.06, 0.3, 'triangle', 1250 * pitch, 420 * pitch, 0.5 * gain);
     this.tone(t + 0.06, 0.3, 'sawtooth', 625 * pitch, 210 * pitch, 0.12 * gain);
+  }
+
+  // A missile leaving the airship: a rising whoosh.
+  whoosh(pos) {
+    if (!this.running) return;
+    const { gain, delay } = this.place(pos, 60);
+    const t = this.ctx.currentTime + delay;
+    this.noiseHit(t, 1.2, 'bandpass', 600, 2400, 0.6 * gain);
+    this.tone(t, 0.25, 'sine', 90, 45, 0.4 * gain);
+  }
+
+  // A missile in flight: a short hiss, repeated while it flies, so it fades in as it nears.
+  hiss(pos) {
+    if (!this.running) return;
+    const { gain, delay } = this.place(pos, 40);
+    this.noiseHit(this.ctx.currentTime + delay, 0.6, 'bandpass', 3000, 2200, 0.35 * gain);
+  }
+
+  // The airship deflating: a long, wobbling, sagging raspberry.
+  raspberry(pos) {
+    if (!this.running) return;
+    const ctx = this.ctx;
+    const { gain, delay } = this.place(pos, 150);
+    const t = ctx.currentTime + delay, duration = 2.8;
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(150, t);
+    o.frequency.exponentialRampToValueAtTime(55, t + duration);
+    const flutter = ctx.createOscillator();     // the lip flutter
+    flutter.frequency.setValueAtTime(28, t);
+    flutter.frequency.linearRampToValueAtTime(14, t + duration);
+    const depth = ctx.createGain();
+    depth.gain.value = 35;
+    flutter.connect(depth).connect(o.frequency);
+    const filt = ctx.createBiquadFilter();
+    filt.type = 'lowpass';
+    filt.frequency.value = 900;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.9 * gain, t);
+    g.gain.setValueAtTime(0.9 * gain, t + 0.7 * duration);
+    g.gain.exponentialRampToValueAtTime(0.001, t + duration);
+    o.connect(filt).connect(g).connect(this.master);
+    o.start(t);
+    flutter.start(t);
+    o.stop(t + duration + 0.05);
+    flutter.stop(t + duration + 0.05);
+    this.noiseHit(t, duration, 'bandpass', 700, 200, 0.25 * gain);
   }
 
   crash(pos) {

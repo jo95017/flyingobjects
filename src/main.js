@@ -1,7 +1,8 @@
 // Balloon Patrol: entry point, render loop, input and HUD.
 // URL flags: ?pose=chase|cockpit freezes the sim at a dream-loop target pose; ?clean hides the HUD;
 // ?quality=low for small GPUs such as the Raspberry Pi 5; ?vehicle=dragon|cobra starts on that vehicle;
-// ?baddy=off leaves out the Grumbles thunderclouds; ?clouds=1..6 sets how many (default 3).
+// ?baddy=off leaves out the baddies (the Grumbles thunderclouds and Captain Gasbag the airship);
+// ?clouds=1..6 sets how many clouds (default 3); ?gasbag=off leaves out just the airship.
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -21,6 +22,8 @@ import { Flames } from './flames.js';
 import { CobraModel, GUNNER_EYE, GUNNER_PITCH, MAIN_ROTOR_HZ } from './cobra.js';
 import { Rockets } from './rockets.js';
 import { Thundercloud, jolt } from './cloud.js';
+import { Airship } from './airship.js';
+import { Missiles, MISSILE_DAMAGE } from './missile.js';
 import { Damage, zap, applyWounds, wounds, damageBar, FLAIL_HZ } from './damage.js';
 
 const params = new URLSearchParams(location.search);
@@ -34,6 +37,8 @@ const BADDY = params.get('baddy') ?? 'on';
 if (!['on', 'off'].includes(BADDY)) throw new Error(`unknown baddy ${BADDY}: use on or off`);
 const CLOUDS = Number(params.get('clouds') ?? 3);
 if (!Number.isInteger(CLOUDS) || CLOUDS < 1 || CLOUDS > 6) throw new Error(`unknown clouds ${params.get('clouds')}: use 1 to 6`);
+const GASBAG = params.get('gasbag') ?? 'on';
+if (!['on', 'off'].includes(GASBAG)) throw new Error(`unknown gasbag ${GASBAG}: use on or off`);
 
 const QUALITY = {
   high: {
@@ -42,6 +47,8 @@ const QUALITY = {
     flames: { max: 240, rate: 200, light: true },
     rockets: { maxParticles: 1500, trailSpacing: 3, light: true },
     cloud: { segments: [14, 10] },
+    airship: { segments: [24, 16] },
+    missiles: { trailSpacing: 3 },
   },
   // Trees only within 1.5 km, simpler broadleaf, coarser terrain, no shadows or MSAA,
   // 0.75x resolution, and no logarithmic depth (it defeats early depth testing).
@@ -51,6 +58,8 @@ const QUALITY = {
     flames: { max: 120, rate: 100, light: false },
     rockets: { maxParticles: 600, trailSpacing: 6, light: false },
     cloud: { segments: [6, 4] },
+    airship: { segments: [10, 6] },
+    missiles: { trailSpacing: 6 },
   },
 };
 const qualityName = params.get('quality') ?? 'high';
@@ -168,8 +177,14 @@ const views = new Views(camera, world);
 const minimap = new Minimap(document.getElementById('minimap'), heightfield.size);
 const clouds = BADDY === 'on' ? Array.from({ length: CLOUDS }, () => new Thundercloud(scene, audio, quality.cloud)) : [];
 combat.targets.push(...clouds);
+// Captain Gasbag, the balloon rustler, and his missiles; not in the frozen reference poses.
+const missiles = new Missiles(scene, combat, audio, rockets.cloud, quality.missiles);
+const airship = BADDY === 'on' && GASBAG === 'on' && !POSE
+  ? new Airship(scene, combat, audio, missiles, { ...quality.airship, mapSize: heightfield.size }) : null;
+if (airship) combat.targets.push(airship);
 const flash = document.getElementById('flash');
-// Running score for the session (never reset): clouds you burst against times they got you.
+// Running score for the session (never reset): clouds you burst and Gasbag deflations
+// against times the baddies got you.
 const scoreEl = document.getElementById('score');
 let shotDown = 0;
 // Lightning damage: smoke, worse handling, and the break-up or the dragon's fall.
@@ -211,14 +226,24 @@ function grumblesLine() {
   return `Grumbles ×${alive.length}  nearest ${near.hitsToGo} hits to go${rumbling}`;
 }
 
-// A lightning zap has landed: a jolt and a point of damage; the last one wrecks it.
-function zapped() {
+// HUD line for the airship: how many balloons he has, or when he is coming back.
+function gasbagLine() {
+  if (airship.state === 'deflate') return 'Gasbag deflated!';
+  if (!airship.alive) return `Gasbag back in ${Math.max(0, Math.ceil(airship.respawnAt - time))} s`;
+  const incoming = missiles.count ? '  missile!' : '';
+  return `Gasbag has ${airship.cargo.length}  hp ${airship.hp}${incoming}`;
+}
+
+// A zap or a missile from baddy `by` has landed: a jolt and `points` of damage; the one
+// that reaches the limit wrecks it.
+function hurt(by, points) {
+  if (flight.crashed) return;              // already down: nothing more to hit
   jolt(flight);
-  if (!zap(flight)) return;
+  if (!zap(flight, points)) return;
   shotDown++;
   damage.start(vehicle, flight);
   if (vehicle !== 'dragon') bodies[vehicle].visible = false;
-  msg.textContent = vehicle === 'dragon' ? 'Grumbles got you! Down you go…' : 'Grumbles got you! Bailing out…';
+  msg.textContent = `${by} got you! ${vehicle === 'dragon' ? 'Down you go…' : 'Bailing out…'}`;
 }
 
 // ---- input
@@ -270,7 +295,9 @@ function frame() {
     };
     step(flight, input, dt, groundAt);
     applyWounds(flight, dt, time);
-    for (const c of clouds) if (c.update(dt, time, flight, groundAt)) zapped();
+    for (const c of clouds) if (c.update(dt, time, flight, groundAt)) hurt('Grumbles', 1);
+    if (airship) airship.update(dt, time, flight, groundAt);
+    for (let k = missiles.update(dt, flight, groundAt); k > 0; k--) hurt('Captain Gasbag', MISSILE_DAMAGE);
     damage.trail(flight, dt);
     combat.fire(flight, dt, keys.has('Space') && vehicle !== 'dragon', vehicle === 'cobra' ? cobraGun : undefined);
     rockets.fire(flight, dt, keys.has('KeyF') && vehicle === 'cobra', cobraPods);
@@ -351,6 +378,7 @@ function frame() {
     `${vehicle === 'cobra' ? 'Coll' : 'Thr '}   ${(flight.throttle * 100).toFixed(0).padStart(4)} %`,
     `Popped ${combat.score}   Left ${combat.remaining}`,
     ...(clouds.length ? [damageBar(flight.damage), grumblesLine()] : []),
+    ...(airship ? [gasbagLine()] : []),
     vehicle === 'plane' ? `Flight ${realistic ? 'realistic' : 'arcade'} (R)`
       : `${vehicle === 'dragon' ? 'Dragon' : 'Cobra'} ${flight.landed ? 'landed' : flight.hover > 0.5 ? 'hovering' : 'flying'} (D)`,
     `FPS    ${stats.fps.toFixed(0).padStart(4)}   ${qualityName} detail`,
@@ -360,10 +388,15 @@ function frame() {
   const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(flight.quat);
   minimap.draw(
     { x: flight.pos.x, z: flight.pos.z, heading: Math.atan2(fwd.x, -fwd.z) },
-    combat.balloons.map((b) => ({ name: b.name, x: b.root.position.x, z: b.root.position.z, alive: b.alive, color: balloonColours.get(b) })),
+    combat.balloons.map((b) => ({ name: b.name, x: b.root.position.x, z: b.root.position.z, alive: b.alive && !b.captured, color: balloonColours.get(b) })),
     clouds.filter((c) => c.pos).map((c) => ({ x: c.pos.x, z: c.pos.z, alive: c.alive, scrambled: c.scramble > 0 })),
+    airship?.pos ? { x: airship.pos.x, z: airship.pos.z, heading: Math.atan2(Math.sin(airship.heading), -Math.cos(airship.heading)), alive: airship.alive } : null,
+    missiles.list.map((m) => ({ x: m.pos.x, z: m.pos.z })),
   );
-  if (clouds.length) scoreEl.textContent = `YOU ${clouds.reduce((n, c) => n + c.bursts, 0)}   THEM ${shotDown}`;
+  if (clouds.length) {
+    const you = clouds.reduce((n, c) => n + c.bursts, 0) + (airship?.deflations ?? 0);
+    scoreEl.textContent = `YOU ${you}   THEM ${shotDown}`;
+  }
   if (clouds.length) flash.style.opacity = (0.8 * Math.max(...clouds.map((c) => c.flash))).toFixed(2);
 
   composer.render(dt);
@@ -388,8 +421,10 @@ window.__game = {
   get flames() { return flames; },
   rockets,
   clouds,
-  get cloud() { return clouds[0] ?? null; },
-  get shotDown() { return shotDown; },   // the first cloud, for the single-cloud check scripts
+  get cloud() { return clouds[0] ?? null; },   // the first cloud, for the single-cloud check scripts
+  get shotDown() { return shotDown; },
+  airship,
+  missiles,
   get audio() { return audio; },
   get realistic() { return realistic; },
   get isDragon() { return vehicle === 'dragon'; },
@@ -398,7 +433,7 @@ window.__game = {
   quality: qualityName,
   get views() { return views; },
   damage,
-  zap() { clouds[0].strikeAt(flight.pos); zapped(); },   // a zap now, as if Grumbles threw it
+  zap() { clouds[0].strikeAt(flight.pos); hurt('Grumbles', 1); },   // a zap now, as if Grumbles threw it
   renderer, scene, camera, poseQuat,
   setView(v) { views.set(v); },
 };

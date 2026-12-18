@@ -826,3 +826,236 @@ test('dragon: falls to earth yelping, bumps, lies there, and the game restarts',
   assert.ok(restartAt > 0 && restartAt < WRECK_CAP, `restart at ${restartAt} s`);
   assert.ok(damageAudio.yelps > 5, `${damageAudio.yelps} yelps`);
 });
+
+import {
+  Airship, nearestFree, inReach, edgePoint, HP, HIT_GAP as SHIP_HIT_GAP, BLAST_DAMAGE, RESPAWN as SHIP_RESPAWN,
+  REACH_XZ, REACH_Y, REEL_TIME, ARRIVE_DIST, SPEED as SHIP_SPEED,
+} from '../src/airship.js';
+import {
+  Missiles, fireStep, steer, MISSILE_SPEED, MISSILE_TURN, MISSILE_LIFE, MISSILE_DAMAGE, FIRE_RANGE, FIRE_GAP,
+  FIRST_SHOT, MAX_MISSILES, HIT_RADIUS,
+} from '../src/missile.js';
+
+const shipAudio = { ...quietAudio, setPutter() {}, raspberry() {}, whoosh() {}, hiss() {} };
+const noSmoke = { add() {} };
+// An airship over a Combat with balloons at `balloons`, placed at `at`, the player far off.
+function shipAt(at, balloons, player = [5000, 300, 5000]) {
+  const combat = combatWith(balloons);
+  const missiles = new Missiles(new THREE.Group(), combat, shipAudio, noSmoke);
+  const a = new Airship(new THREE.Group(), combat, shipAudio, missiles, { segments: [10, 6] });
+  const s = createFlight({ pos: player, heading: 0 });
+  a.update(0, 0, s, flat);
+  a.pos.set(...at);
+  return { a, combat, missiles, s };
+}
+// Run the airship and the balloons together.
+function runShip({ a, combat, s }, from, seconds) {
+  let t = from;
+  for (; t < from + seconds; t += 1 / 60) {
+    a.update(1 / 60, t, s, flat);
+    combat.update(1 / 60, t, false, flat);
+  }
+  return t;
+}
+
+test('airship: first appears far off, and goes for the nearest free balloon', () => {
+  const { a, combat } = shipAt([0, 400, 0], [[100, 300, 0], [-60, 300, 0], [0, 300, 500]]);
+  const [b0, b1] = combat.balloons;
+  assert.equal(nearestFree(combat.balloons, a.pos), b1);
+  b1.captured = true;
+  assert.equal(nearestFree(combat.balloons, a.pos), b0, 'skips a captured one');
+  b0.alive = false;
+  assert.equal(nearestFree(combat.balloons, a.pos), combat.balloons[2], 'and a popped one');
+  combat.balloons[2].alive = false;
+  assert.equal(nearestFree(combat.balloons, a.pos), null);
+
+  const fresh = new Airship(new THREE.Group(), combatWith([]), shipAudio, { count: 0 }, {});
+  fresh.update(0, 0, createFlight({ pos: [0, 300, 0], heading: 0 }), flat);
+  assert.ok(Math.abs(Math.hypot(fresh.pos.x, fresh.pos.z) - ARRIVE_DIST) < 1e-6, 'arrives from 2.5 km out');
+});
+
+test('airship: captures only within reach of the hook, then reels the balloon up', () => {
+  const below = new Vector3(0, 300, 0);
+  assert.ok(inReach(new Vector3(0, 330, 0), below));
+  assert.ok(!inReach(new Vector3(REACH_XZ + 1, 330, 0), below), 'too far to the side');
+  assert.ok(!inReach(new Vector3(0, 300 + REACH_Y + 1, 0), below), 'line too short');
+  assert.ok(!inReach(new Vector3(0, 290, 0), below), 'not upwards');
+
+  const far = shipAt([2000, 345, 0], [[0, 300, 0]]);
+  runShip(far, 0, 10);
+  assert.equal(far.combat.balloons[0].captured, false, 'not from 2 km away');
+  assert.ok(Math.abs(far.a.pos.x - (2000 - 10 * SHIP_SPEED)) < 2, `cruises at ${SHIP_SPEED} m/s: ${far.a.pos.x}`);
+
+  const over = shipAt([0, 345, 0], [[0, 300, 0]]);
+  const b = over.combat.balloons[0];
+  let t = 0;
+  while (!b.captured && t < 10) t = runShip(over, t, 0.1);
+  assert.ok(b.captured && t > 1 && t < 6, `hooked after ${t.toFixed(1)} s`);
+  assert.equal(over.a.state, 'reel');
+  assert.equal(over.combat.remaining, 0, 'a captured balloon is not Left');
+  t = runShip(over, t, REEL_TIME + 0.2);
+  assert.equal(over.a.cargo.length, 1);
+  assert.ok(b.root.position.y < over.a.pos.y - 40, 'hangs well under the gondola');
+});
+
+test('airship: captured balloons follow it and cannot be popped or blasted', () => {
+  const ship = shipAt([0, 345, 0], [[0, 300, 0]]);
+  const b = ship.combat.balloons[0];
+  let t = runShip(ship, 0, 10);
+  assert.equal(ship.a.cargo.length, 1);
+  ship.a.pos.x += 500;
+  t = runShip(ship, t, 0.1);
+  const p = b.root.position.clone();
+  assert.ok(Math.abs(p.x - ship.a.pos.x) < 5, `followed: ${p.x} vs ${ship.a.pos.x}`);
+  assert.equal(ship.combat.strike(p.clone().add(new Vector3(-30, 0, 0)), p.clone().add(new Vector3(30, 0, 0)), 0, t), false, 'bullets pass through');
+  assert.equal(ship.combat.blast(p, BLAST_RADIUS, t), 0, 'blasts miss it');
+  assert.equal(b.alive, true);
+});
+
+test('airship: enough hits deflate it, it lets go, and every balloon drifts home', () => {
+  const ship = shipAt([0, 345, 0], [[0, 300, 0], [30, 300, 0]]);
+  let t = runShip(ship, 0, 25);
+  assert.equal(ship.a.cargo.length, 2, 'has both');
+  ship.a.pos.x += 400;
+  t = runShip(ship, t, 0.1);
+  ship.a.struck(t, 'shot');
+  ship.a.struck(t + SHIP_HIT_GAP / 2, 'shot');
+  assert.equal(ship.a.hp, HP - 1, 'a flame stream counts once per gap');
+  for (let k = 1; k < HP - 1; k++) ship.a.struck(t + k * 2 * SHIP_HIT_GAP, 'shot');
+  assert.equal(ship.a.alive, true);
+  assert.equal(ship.a.deflations, 0);
+  ship.a.struck(t + HP * 2 * SHIP_HIT_GAP, 'shot');
+  assert.equal(ship.a.alive, false);
+  assert.equal(ship.a.deflations, 1, 'counts towards YOU');
+  assert.equal(ship.a.state, 'deflate');
+  assert.equal(ship.a.touches(ship.a.root.position, ship.a.root.position, 50), false, 'nothing to hit now');
+  ship.a.struck(t + HP, 'blast');
+  assert.equal(ship.a.deflations, 1, 'only once');
+  for (const b of ship.combat.balloons) assert.equal(b.captured, false);
+  assert.equal(ship.combat.remaining, 2);
+  t = runShip(ship, t + HP, 60);
+  for (const b of ship.combat.balloons) {
+    assert.ok(b.root.position.distanceTo(b.home) < 2, `${b.name} home: ${b.root.position.distanceTo(b.home)}`);
+    assert.equal(b.returning, false);
+  }
+});
+
+test('airship: a rocket blast takes BLAST_DAMAGE, through Combat targets', () => {
+  const { a, combat } = shipAt([0, 400, 0], []);
+  combat.targets.push(a);
+  a.update(0, 0, createFlight({ pos: [5000, 300, 5000], heading: 0 }), flat);
+  combat.blast(a.root.position.clone().add(new Vector3(0, 15, 0)), BLAST_RADIUS, 1);
+  assert.equal(a.hp, HP - BLAST_DAMAGE);
+  combat.blast(a.root.position.clone().add(new Vector3(0, 15, 0)), BLAST_RADIUS, 1);
+  assert.equal(a.hp, HP - 2 * BLAST_DAMAGE, 'blasts are not held back by the hit gap');
+  combat.blast(a.root.position.clone().add(new Vector3(0, 60, 0)), BLAST_RADIUS, 2);
+  assert.equal(a.hp, HP - 2 * BLAST_DAMAGE, 'out of reach');
+  assert.equal(combat.strike(new Vector3(-100, 400, 0), new Vector3(100, 400, 0), 0, 3), true, 'a bullet');
+  assert.equal(a.hp, HP - 2 * BLAST_DAMAGE - 1);
+});
+
+test('airship: comes back at the map edge RESPAWN seconds after deflating', () => {
+  for (const r of [0, 0.3, 0.6, 0.99]) {
+    const p = edgePoint(8000, () => r);
+    assert.ok(Math.abs(Math.max(Math.abs(p.x), Math.abs(p.z)) - 4000) < 1e-6, `edge ${p.x} ${p.z}`);
+  }
+  const ship = shipAt([0, 400, 0], []);
+  ship.a.struck(1, 'blast');
+  for (let k = 0; k < 5; k++) ship.a.struck(1, 'blast');
+  assert.equal(ship.a.alive, false);
+  let t = runShip(ship, 1, SHIP_RESPAWN - 0.1);
+  assert.equal(ship.a.alive, false, 'still gone');
+  assert.equal(ship.a.root.visible, false, 'deflated away');
+  ship.a.update(1 / 60, 1 + SHIP_RESPAWN, ship.s, flat);
+  assert.equal(ship.a.alive, true);
+  assert.equal(ship.a.hp, HP);
+  assert.ok(Math.abs(Math.max(Math.abs(ship.a.pos.x), Math.abs(ship.a.pos.z)) - 4000) < SHIP_SPEED, 'at the map edge');
+  assert.equal(ship.a.deflations, 1);
+});
+
+test('missiles: fired only in range, on the cooldown, at most two at once', () => {
+  const f = { cooldown: FIRST_SHOT };
+  for (let t = 0; t < 30; t += 1 / 60) assert.equal(fireStep(f, FIRE_RANGE + 10, 0, true, 1 / 60), false, 'out of range');
+  assert.equal(fireStep(f, 500, 0, false, 1 / 60), false, 'not while out of action');
+  assert.equal(fireStep(f, 500, 0, true, 1 / 60, () => 0), true);
+  assert.equal(f.cooldown, FIRE_GAP[0]);
+  let t = 0;
+  while (!fireStep(f, 500, 1, true, 1 / 60) && t < 60) t += 1 / 60;
+  assert.ok(Math.abs(t - FIRE_GAP[0]) < 0.05, `next shot after ${t} s`);
+  for (let k = 0; k < 40 * 60; k++) assert.equal(fireStep(f, 500, MAX_MISSILES, true, 1 / 60), false, 'two already up');
+
+  // The airship itself: nothing for a far player, a missile from the gondola for a near one.
+  const ship = shipAt([0, 400, 0], [], [0, 400, 3000]);
+  runShip(ship, 0, FIRST_SHOT + 1);
+  assert.equal(ship.missiles.count, 0);
+  ship.s.pos.set(0, 400, 600);
+  runShip(ship, 10, FIRST_SHOT + 0.5);
+  assert.equal(ship.missiles.count, 1);
+  assert.ok(ship.missiles.list[0].pos.y < 400, 'from under the envelope');
+});
+
+// A missile at the origin heading +z, chasing a target that moves with `move(target, t)`.
+// Returns the closest it got.
+function chase(target, move, seconds = MISSILE_LIFE) {
+  const pos = new Vector3(), dir = new Vector3(0, 0, 1);
+  let closest = Infinity;
+  for (let t = 0; t < seconds; t += 1 / 60) {
+    move(target, t);
+    steer(pos, dir, target, 1 / 60);
+    closest = Math.min(closest, pos.distanceTo(target));
+  }
+  return closest;
+}
+
+test('missiles: slow, and turn only so fast, so they can be outrun and dodged', () => {
+  const pos = new Vector3(), dir = new Vector3(0, 0, 1);
+  steer(pos, dir, new Vector3(100, 0, 0), 0.5);
+  assert.ok(Math.abs(pos.length() - MISSILE_SPEED * 0.5) < 1e-9, 'speed');
+  assert.ok(Math.abs(dir.angleTo(new Vector3(0, 0, 1)) - MISSILE_TURN * 0.5) < 1e-6, 'turn rate');
+  assert.ok(MISSILE_SPEED < DRAGON_MAX_SPEED && MISSILE_SPEED < HELI_MAX_SPEED);
+
+  const away = chase(new Vector3(0, 0, 300), (p) => { p.z += 85 / 60; });
+  assert.ok(away > 290, `flying straight away at aeroplane speed: closest ${away}`);
+  // A dragon at full tilt coming straight at it that breaks hard to the side about 150 m off.
+  const dodge = chase(new Vector3(0, 0, 500), (p, t) => {
+    if (t < 4.5) p.z -= DRAGON_MAX_SPEED / 60;
+    else p.x += DRAGON_MAX_SPEED / 60;
+  });
+  assert.ok(dodge > HIT_RADIUS, `a hard turn is missed: closest ${dodge.toFixed(1)}`);
+  const sitting = chase(new Vector3(0, 0, 400), () => {});
+  assert.ok(sitting < HIT_RADIUS, 'but it gets a sitting target');
+});
+
+test('missiles: fizzle after their lifetime; a hit does damage and can destroy; they can be shot down', () => {
+  const combat = combatWith([]);
+  const m = new Missiles(new THREE.Group(), combat, shipAudio, noSmoke);
+  const far = createFlight({ pos: [0, 300, 5000], heading: 0 });
+  m.launch(new Vector3(0, 300, 0), new Vector3(0, 0, 1));
+  assert.equal(combat.targets.length, 1, 'a target for the guns');
+  let t = 0;
+  for (; t < MISSILE_LIFE - 0.1; t += 1 / 60) assert.equal(m.update(1 / 60, far, flat), 0);
+  assert.equal(m.count, 1);
+  for (; t < MISSILE_LIFE + 0.1; t += 1 / 60) m.update(1 / 60, far, flat);
+  assert.equal(m.count, 0, 'fizzled');
+  assert.equal(combat.targets.length, 0);
+
+  const s = createFlight({ pos: [0, 300, 200], heading: 0 });
+  s.speed = 0;
+  m.launch(new Vector3(0, 300, 0), new Vector3(0, 0, 1));
+  let hits = 0;
+  for (t = 0; t < 10 && !hits; t += 1 / 60) hits = m.update(1 / 60, s, flat);
+  assert.equal(hits, 1);
+  assert.equal(m.count, 0);
+  assert.equal(zap(s, MISSILE_DAMAGE), false);
+  assert.equal(s.damage, MISSILE_DAMAGE);
+  zap(s, MISSILE_DAMAGE);
+  assert.equal(zap(s, MISSILE_DAMAGE), true, `${ZAPS_TO_DESTROY / MISSILE_DAMAGE} hits destroy`);
+
+  const shot = m.launch(new Vector3(0, 300, 0), new Vector3(0, 0, 1));
+  m.update(1 / 60, far, flat);
+  const p = shot.pos.clone();
+  assert.equal(combat.strike(p.clone().add(new Vector3(-20, 0, 0)), p.clone().add(new Vector3(20, 0, 0)), 0, 1), true);
+  m.update(1 / 60, far, flat);
+  assert.equal(m.count, 0, 'shot down');
+  assert.equal(combat.targets.length, 0);
+});

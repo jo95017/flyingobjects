@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-12-18 (Captain Gasbag)
+- Captain Gasbag (`src/airship.js`), the second baddy: a fat red-and-cream striped airship
+  built from primitives, with big cartoon eyes, a moustache, a gondola, a spinning
+  propeller, tail fins and a pirate flag (about 500 triangles on low detail). He appears
+  2.5 km out, cruises at 15 m/s to the nearest free balloon over the terrain, hovers,
+  lowers a hook and reels it up in 3 s; captured balloons hang under him on lines.
+- `Combat.capture()` / `Combat.release()` and a `captured` flag: a captured balloon cannot
+  be popped or blasted, is not counted in `Left` and leaves the minimap; a released one
+  drifts home at 12 m/s.
+- He has 30 hit points: bullets and flames take one (at most ten a second), a rocket burst
+  six (`Combat.targets` now passes `'shot'` or `'blast'`), each with a grey smoke puff. At
+  zero he deflates over 4 s with a synthesised raspberry and lets every balloon go, and
+  returns from the map edge 60 s later. Deflations count towards YOU.
+- His missiles (`src/missile.js`): within 800 m he fires one every 15–20 s, at most two at
+  once. They fly at 35 m/s, turn at most 0.35 rad/s, trail thick smoke, fizzle after 24 s
+  and can be shot down with one hit. A hit does 2 damage with a small fireball and can
+  destroy the vehicle (counting towards THEM); `zap()` takes a points argument and the
+  main loop's `hurt(by, points)` names the baddy in the message.
+- Minimap marker (grey blimp with a red rim, turned to his heading; rim arrow when far),
+  red missile dots, HUD line, quiet engine putter, missile whoosh and hiss.
+- `?gasbag=off` leaves him out; `?baddy=off` leaves out every baddy; `?pose` has no airship.
+
 ## 2026-12-18 (Baddy)
 - Grumbles, a sulky thundercloud with a grumpy face (`src/cloud.js`), the first baddy. He drifts
   slowly after the player and, within 250 m, rumbles and flickers for 1.6 s, then throws a

@@ -1,6 +1,8 @@
 // Round, heading-up minimap: terrain, balloons in range as dots, and rim arrows
 // pointing towards balloons out of range. Each thundercloud shows as a grey cloud (or a
-// grey arrow), and a zap fills the map with static for a few seconds.
+// grey arrow), and a zap fills the map with static for a few seconds. The airship shows as
+// a grey blimp with a red rim, turned to its heading (or a red arrow), and its missiles
+// as small red dots.
 
 const RANGE = 2500;          // metres from centre to rim
 const MAP_PX = 512;          // downscaled terrain image
@@ -53,8 +55,9 @@ export class Minimap {
   }
 
   // plane: { x, z, heading }  balloons: [{ name, x, z, alive, color (css) }]
-  // clouds: [{ x, z, alive, scrambled }]
-  draw(plane, balloons, clouds = []) {
+  // clouds: [{ x, z, alive, scrambled }]  airship: { x, z, heading, alive } or null
+  // (heading: radians clockwise from north, like the plane's)  missiles: [{ x, z }]
+  draw(plane, balloons, clouds = [], airship = null, missiles = []) {
     const ctx = this.ctx;
     const dpr = window.devicePixelRatio || 1;
     const size = this.canvas.clientWidth;
@@ -140,6 +143,42 @@ export class Minimap {
       } else {
         rimArrow(ctx, r, p, '#80858f');
       }
+    }
+    if (airship && airship.alive) {
+      const dx = airship.x - plane.x, dz = airship.z - plane.z;
+      const p = toMap(dx, dz, plane.heading, scale);
+      if (Math.hypot(dx, dz) <= RANGE) {
+        // A cigar with a little tail fin, nose along its heading.
+        ctx.save();
+        ctx.translate(r + p.x, r + p.y);
+        ctx.rotate(airship.heading - plane.heading);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 4.5, 10, 0, 0, Math.PI * 2);
+        ctx.moveTo(-3.5, 8);
+        ctx.lineTo(0, 14);
+        ctx.lineTo(3.5, 8);
+        ctx.closePath();
+        ctx.fillStyle = '#9a9ea6';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#d0303a';
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        rimArrow(ctx, r, p, '#d0303a');
+      }
+    }
+    for (const m of missiles) {
+      const dx = m.x - plane.x, dz = m.z - plane.z;
+      if (Math.hypot(dx, dz) > RANGE) continue;
+      const p = toMap(dx, dz, plane.heading, scale);
+      ctx.beginPath();
+      ctx.arc(r + p.x, r + p.y, 3, 0, Math.PI * 2);
+      ctx.fillStyle = '#ff2a2a';
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = '#fff';
+      ctx.stroke();
     }
     if (clouds.some((c) => c.scrambled)) {
       // Static: a grey wash and random bright and dark streaks.

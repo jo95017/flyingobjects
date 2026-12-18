@@ -1,5 +1,6 @@
 // Balloon targets, guns, tracers, hit detection (bullets, dragon fire and rocket blasts)
-// and pop explosions (sounds in audio.js).
+// and pop explosions (sounds in audio.js). A balloon the airship has captured hangs under
+// it out of reach; when it is released it drifts back home.
 
 import * as THREE from 'three';
 import { mergeByMaterial } from './merge.js';
@@ -9,8 +10,10 @@ const FIRE_INTERVAL = 0.07;    // s between rounds (alternating guns)
 const BULLET_LIFE = 1.6;       // s
 const RESPAWN = 25;            // s until a popped balloon reappears
 const CONVERGE = 220;          // m, guns converge on the boresight here
+const RETURN_SPEED = 12;       // m/s, a released balloon drifting home
 // Wing gun muzzles, aeroplane local space (x left, y up, z forward).
 const GUNS = [new THREE.Vector3(2.04, -0.17, 1.88), new THREE.Vector3(-2.04, -0.17, 1.88)];
+const tmp = new THREE.Vector3();
 
 // World velocity of the firing vehicle: the helicopter's own, else along the nose.
 export function carrierVelocity(s) {
@@ -38,8 +41,8 @@ export class Combat {
     this.bullets = [];
     this.debris = [];
     this.puffs = [];
-    // Other things guns, fire and rockets can hit (the thundercloud):
-    // { touches(p0, p1, radius) -> bool, struck(time) }.
+    // Other things guns, fire and rockets can hit (the thunderclouds, the airship):
+    // { touches(p0, p1, radius) -> bool, struck(time, kind) }, kind 'shot' or 'blast'.
     this.targets = [];
     const merged = new Set();
     this.balloons = world.balloons.map((b) => {
@@ -66,6 +69,8 @@ export class Combat {
         name: b.name, root, home: root.position.clone(), color,
         hit: b.hit.map(([x, y, z, r]) => ({ local: new THREE.Vector3(x, y, z), r, world: new THREE.Vector3() })),
         alive: true, respawnAt: 0, phase: Math.random() * 10, grow: 1,
+        captured: false,     // hanging under the airship, which moves it
+        returning: false,    // released, drifting back home
       };
     });
 
@@ -88,7 +93,19 @@ export class Combat {
     this.puffGeo = new THREE.SphereGeometry(1, 16, 12);
   }
 
-  get remaining() { return this.balloons.filter((b) => b.alive).length; }
+  get remaining() { return this.balloons.filter((b) => b.alive && !b.captured).length; }
+
+  // The airship has hooked b: it can no longer be hit, and the airship moves it.
+  capture(b) {
+    b.captured = true;
+    b.returning = false;
+  }
+
+  // The airship has let go of b: it drifts back home.
+  release(b) {
+    b.captured = false;
+    b.returning = true;
+  }
 
   // guns: muzzle positions in the vehicle's local space, fired in turn (default: the
   // aeroplane's wing guns). The first round goes as soon as the trigger is pressed.
@@ -126,10 +143,19 @@ export class Combat {
       if (!b.alive) continue;
       if (!frozen) {
         b.grow = Math.min(1, b.grow + dt * 0.8);
-        b.root.position.copy(b.home);
-        b.root.position.y += Math.sin(time * 0.6 + b.phase) * 1.5;
-        b.root.rotation.z = Math.sin(time * 0.45 + b.phase) * 0.05;
         b.root.scale.setScalar(Math.max(0.01, b.grow));
+      }
+      if (!frozen && !b.captured) {
+        // Bob at home; a released balloon drifts there first.
+        const bob = tmp.copy(b.home);
+        bob.y += Math.sin(time * 0.6 + b.phase) * 1.5;
+        if (b.returning) {
+          const gap = b.root.position.distanceTo(bob);
+          b.returning = gap > RETURN_SPEED * dt;
+          if (b.returning) b.root.position.lerp(bob, RETURN_SPEED * dt / gap);
+        }
+        if (!b.returning) b.root.position.copy(bob);
+        b.root.rotation.z = Math.sin(time * 0.45 + b.phase) * 0.05;
       }
       b.root.updateMatrixWorld();
       for (const h of b.hit) h.world.copy(h.local).applyMatrix4(b.root.matrixWorld);
@@ -180,11 +206,11 @@ export class Combat {
     }
   }
 
-  // The first live balloon, else target, the segment p0->p1 (thickened by `radius`)
+  // The first live, free balloon, else target, the segment p0->p1 (thickened by `radius`)
   // touches, or null.
   touches(p0, p1, radius) {
     for (const b of this.balloons) {
-      if (!b.alive) continue;
+      if (!b.alive || b.captured) continue;
       const sc = b.root.scale.x;
       if (b.hit.some((h) => segmentHitsSphere(p0, p1, h.world, h.r * sc + radius))) return b;
     }
@@ -195,24 +221,24 @@ export class Combat {
   strike(p0, p1, radius, time) {
     const b = this.touches(p0, p1, radius);
     if (!b) return false;
-    if (this.targets.includes(b)) b.struck(time);
+    if (this.targets.includes(b)) b.struck(time, 'shot');
     else this.pop(b, time);
     return true;
   }
 
-  // A rocket bursting at `centre`: pops every live balloon within `radius` of it, and
-  // strikes any target in reach. Returns the number of balloons popped.
+  // A rocket bursting at `centre`: pops every live, free balloon within `radius` of it,
+  // and strikes any target in reach. Returns the number of balloons popped.
   blast(centre, radius, time) {
     let popped = 0;
     for (const b of this.balloons) {
-      if (!b.alive) continue;
+      if (!b.alive || b.captured) continue;
       const sc = b.root.scale.x;
       if (b.hit.some((h) => h.world.distanceTo(centre) <= h.r * sc + radius)) {
         this.pop(b, time);
         popped++;
       }
     }
-    for (const t of this.targets) if (t.touches(centre, centre, radius)) t.struck(time);
+    for (const t of this.targets) if (t.touches(centre, centre, radius)) t.struck(time, 'blast');
     return popped;
   }
 
@@ -223,6 +249,7 @@ export class Combat {
 
   pop(b, time) {
     b.alive = false;
+    b.returning = false;     // it reappears at home
     b.root.visible = false;
     b.respawnAt = time + RESPAWN;
     this.score += 1;

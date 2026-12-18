@@ -69,9 +69,10 @@ const tmpM = new THREE.Matrix4();
 
 // ---- damage and handling
 
-// A zap lands on flight state s. Returns true when that one destroys it.
-export function zap(s) {
-  s.damage = Math.min(ZAPS_TO_DESTROY, s.damage + 1);
+// A zap (or a missile, worth `points`) lands on flight state s. Returns true when that
+// one destroys it.
+export function zap(s, points = 1) {
+  s.damage = Math.min(ZAPS_TO_DESTROY, s.damage + points);
   return s.damage >= ZAPS_TO_DESTROY;
 }
 

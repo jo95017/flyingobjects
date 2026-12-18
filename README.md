@@ -102,9 +102,29 @@ Guns, dragon fire and rockets all hit him;
 each hit shrinks him a little and makes him rain, and six hits burst him into a sunny
 puff. A new Grumbles forms 1.4 km away 45 seconds later. The HUD shows how many are
 about and how many hits the nearest has left. The scoreboard at the top of the screen,
-`YOU 3   THEM 1`, counts the clouds you have burst against the times they have brought
-you down, for as long as the page is open. Add `?clouds=1` (up to 6) to the address
-to change how many there are, or `?baddy=off` to fly without them.
+`YOU 3   THEM 1`, counts the clouds you have burst and the times you have deflated
+Captain Gasbag against the times the baddies have brought you down, for as long as the
+page is open. Add `?clouds=1` (up to 6) to the address to change how many clouds there
+are, `?gasbag=off` to leave out Captain Gasbag, or `?baddy=off` to fly without any baddies.
+
+**Captain Gasbag**, the second baddy, is a fat red-and-cream striped airship with big
+cartoon eyes, a handlebar moustache and a little pirate flag, and he rustles balloons.
+He first turns up about 2.5 km away and putters along at 15 m/s to the nearest free
+balloon, climbing over hills on the way, hovers above it, lowers a hook and reels it up
+over a few seconds. His haul dangles on lines under the gondola: you cannot pop a
+captured balloon, and it does not count in `Left` or show on the minimap. The HUD says
+`Gasbag has 2  hp 30`, and the minimap shows him as a grey blimp with a red rim (a red
+arrow on the rim when he is out of range). Come within 800 m and every 15 to 20 seconds
+he fires a fat, slow missile from the gondola (at most two in the air) with a thick smoke
+trail, shown on the minimap as a red dot and on the HUD as `missile!`. It flies at
+35 m/s and turns only slowly, so fly away or turn hard and it misses; it fizzles out
+after 24 seconds. A hit does two points of damage, like two zaps, and counts towards
+THEM if it finishes you off. Guns, dragon fire and rockets shoot a missile down with
+one hit. Gasbag himself takes 30 hits: a bullet or a lick of flame takes one point (a
+stream counts at most ten a second) and a rocket burst six, each with a puff of grey
+smoke. At zero he deflates with a rude raspberry, shrinking, wobbling and spinning as he
+sinks, and every balloon he was carrying drifts back home. He comes back from the edge
+of the map a minute later.
 
 Flying into the ground or water crashes the aeroplane. It restarts after a
 couple of seconds. A popped balloon reappears after 25 seconds.
@@ -129,8 +149,9 @@ It holds the game, its assets, only the Three.js files the game imports, a
 `cd balloon-patrol && ./start.sh`. Nothing needs installing.
 
 Debug URL flags: `?pose=chase` or `?pose=cockpit` freezes the game at a
-reference pose, `?clean` hides the HUD, `?clouds=N` (1 to 6) sets how many thunderclouds there are and
-`?baddy=off` leaves them out.
+reference pose (with no airship), `?clean` hides the HUD, `?clouds=N` (1 to 6) sets how
+many thunderclouds there are, `?gasbag=off` leaves out the airship and `?baddy=off` leaves
+out all the baddies.
 
 ## Rebuilding the assets
 
@@ -161,6 +182,8 @@ npm test
 - `src/views.js`: the nine camera views
 - `src/combat.js`: balloons, guns, tracers, hit tests, pop explosions
 - `src/cloud.js`: Grumbles the thundercloud: drift, zap, jolt, hits and respawn
+- `src/airship.js`: Captain Gasbag the airship: balloon rustling, hits, deflation and respawn
+- `src/missile.js`: Gasbag's slow homing missiles: trigger, steering, smoke, hits
 - `src/damage.js`: lightning damage: smoke, worse handling, break-up, parachute and the dragon's fall
 - `src/audio.js`: synthesised engine, gun, pop and crash sounds
 - `src/minimap.js`: heading-up round minimap with target arrows
