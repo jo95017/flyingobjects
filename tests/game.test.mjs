@@ -649,3 +649,176 @@ test('cloud: re-forms far away RESPAWN seconds after it pops', () => {
   assert.ok(Math.abs(d - SPAWN_DIST) < 1, `formed ${d} m away`);
   assert.equal(c.charging, false);
 });
+
+import {
+  Damage, zap, wounds, applyWounds, damageBar, pieceKey, splitByKey, buildPieces, stepPiece,
+  createChute, stepChute, createFall, stepFall, ZAPS_TO_DESTROY, PLANE_CUTS, LANDED_PAUSE, WRECK_CAP,
+} from '../src/damage.js';
+
+const damageAudio = { yelp() { this.yelps = (this.yelps ?? 0) + 1; }, explosion() {} };
+const rocketsFor = () => new Rockets(new THREE.Group(), combatWith([]), damageAudio, { maxParticles: 400, light: false });
+// A stand-in aircraft: a fuselage along z, a wing across x and a tail fin, three materials.
+function fakeAircraft() {
+  const root = new THREE.Group();
+  const paint = new THREE.MeshStandardMaterial({ name: 'Paint' });
+  const fuselage = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 8, 1, 1, 8), paint);
+  const wing = new THREE.Mesh(new THREE.BoxGeometry(9, 0.2, 1.5, 9, 1, 1), paint);
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.5, 1), new THREE.MeshStandardMaterial({ name: 'Fin' }));
+  fin.position.set(0, 1, -3.8);
+  const blur = new THREE.Mesh(new THREE.CircleGeometry(1.5, 8), new THREE.MeshStandardMaterial({ name: 'PropBlur' }));
+  blur.position.z = 4.3;
+  root.add(fuselage, wing, fin, blur);
+  return root;
+}
+
+test('damage: each zap counts, the sixth destroys, and a restart starts undamaged', () => {
+  const s = createFlight({ pos: [0, 300, 0], heading: 0 });
+  assert.equal(s.damage, 0);
+  for (let k = 1; k < ZAPS_TO_DESTROY; k++) {
+    assert.equal(zap(s), false, `zap ${k} is not the last`);
+    assert.equal(s.damage, k);
+  }
+  assert.equal(zap(s), true, 'the last zap destroys');
+  assert.equal(s.damage, ZAPS_TO_DESTROY);
+  assert.equal(damageBar(3), 'Damage ███░░░ 3/6');
+  assert.equal(damageBar(0), 'Damage ░░░░░░ 0/6');
+  // A crash is not damage, and the restart (a new flight state) clears it.
+  const crashed = run(createFlight({ pos: [0, 2, 0], heading: 0, pitch: -30 }), { pitch: 0, roll: 0 }, 1);
+  assert.equal(crashed.crashed, true);
+  assert.equal(crashed.damage, 0);
+  assert.equal(createFlight({ pos: [0, 300, 0], heading: 0 }).damage, 0);
+});
+
+test('damage: handling gets worse with each zap, and an undamaged restart flies clean', () => {
+  assert.ok(wounds(5).throttleCap < wounds(1).throttleCap && wounds(1).throttleCap < 1);
+  assert.equal(wounds(0).rollPull, 0);
+  const fly = (s, seconds) => {
+    for (let t = 0; t < seconds; t += 1 / 60) {
+      step(s, { pitch: 0, roll: 0, throttle: 1 }, 1 / 60, flat);
+      applyWounds(s, 1 / 60, t);
+    }
+    return s;
+  };
+  // Aeroplane: full throttle is capped and it rolls off to the left unless held.
+  const hurt = createFlight({ pos: [0, 800, 0], heading: 0 });
+  hurt.damage = 4;
+  fly(hurt, 4);
+  assert.ok(Math.abs(hurt.throttle - wounds(4).throttleCap) < 1e-9, `throttle ${hurt.throttle}`);
+  assert.ok(attitude(hurt).bank < -0.3, `rolled left: ${attitude(hurt).bank}`);
+  const clean = fly(createFlight({ pos: [0, 800, 0], heading: 0 }), 4);
+  assert.equal(clean.throttle, 1);
+  assert.ok(Math.abs(attitude(clean).bank) < 1e-6, 'no pull without damage');
+  // Cobra: it drifts sideways and shakes; dragon: it sags compared with an unhurt one.
+  const heli = heliAt(0, 300);
+  heli.damage = 5;
+  const x0 = heli.pos.x;
+  for (let t = 0; t < 3; t += 1 / 60) { step(heli, { pitch: 0, roll: 0 }, 1 / 60, flat); applyWounds(heli, 1 / 60, t); }
+  assert.ok(Math.abs(heli.pos.x - x0) > 2, `Cobra drifted ${heli.pos.x - x0} m`);
+  assert.equal(heli.crashed, false);
+  const sagging = dragonAt(0), fine = dragonAt(0);
+  sagging.damage = 3;
+  for (let t = 0; t < 3; t += 1 / 60) {
+    for (const d of [sagging, fine]) { step(d, { pitch: 0, roll: 0 }, 1 / 60, flat); applyWounds(d, 1 / 60, t); }
+  }
+  assert.ok(fine.pos.y - sagging.pos.y > 2, `sagged ${fine.pos.y - sagging.pos.y} m`);
+  assert.ok(wounds(3).flapRate < 1, 'slower wingbeat');
+});
+
+test('break-up: the model is cut into pieces that keep every triangle', () => {
+  assert.equal(pieceKey(3, 0, 0, PLANE_CUTS), 'left');
+  assert.equal(pieceKey(-3, 0, 0, PLANE_CUTS), 'right');
+  assert.equal(pieceKey(0, 0, 3, PLANE_CUTS), 'nose');
+  assert.equal(pieceKey(0, 0, -3.5, PLANE_CUTS), 'tail');
+  assert.equal(pieceKey(0, 0.8, 0, PLANE_CUTS), 'top');
+  assert.equal(pieceKey(0, 0, 0, PLANE_CUTS), 'middle');
+  const geo = new THREE.BoxGeometry(9, 1, 1, 9, 1, 1).toNonIndexed();
+  const parts = splitByKey(geo, (x) => (x > 0 ? 'a' : 'b'));
+  assert.equal(parts.get('a').attributes.position.count + parts.get('b').attributes.position.count, geo.attributes.position.count);
+  assert.deepEqual(Object.keys(parts.get('a').attributes).sort(), Object.keys(geo.attributes).sort());
+  assert.throws(() => splitByKey(new THREE.BoxGeometry(), () => 'a'), /non-indexed/);
+
+  const model = fakeAircraft();
+  const pieces = buildPieces(model, PLANE_CUTS);
+  assert.ok(pieces.length >= 4, `${pieces.length} pieces`);
+  let tris = 0;
+  for (const p of pieces) p.group.traverse((o) => { if (o.isMesh) tris += o.geometry.attributes.position.count / 3; });
+  const expected = [model.children[0], model.children[1], model.children[2]]
+    .reduce((n, m) => n + m.geometry.index.count / 3, 0);
+  assert.equal(tris, expected, 'every triangle but the blur disc lands in a piece');
+  // A group listed as whole stays in one piece.
+  const withRotor = fakeAircraft();
+  const rotor = new THREE.Group();
+  rotor.name = 'Rotor';
+  rotor.add(new THREE.Mesh(new THREE.BoxGeometry(12, 0.1, 0.4), new THREE.MeshStandardMaterial()));
+  withRotor.add(rotor);
+  const kept = buildPieces(withRotor, PLANE_CUTS, [rotor]);
+  assert.equal(kept.length, pieces.length + 1, 'the rotor is a piece of its own');
+});
+
+test('break-up: pieces fly, tumble and come to rest on the ground', () => {
+  const [p] = buildPieces(fakeAircraft(), PLANE_CUTS);
+  p.pos.set(0, 200, 0);
+  p.vel.set(60, 0, 0);
+  p.spin.set(0, 0, 4);
+  const q0 = p.quat.clone();
+  let t = 0;
+  for (; t < 30 && !p.resting; t += 1 / 60) stepPiece(p, 1 / 60, flat);
+  assert.ok(p.resting, 'settled');
+  assert.ok(t > 5, `fell for ${t} s`);
+  assert.ok(p.pos.y >= 0 && p.pos.y < 1, `on the ground at ${p.pos.y}`);
+  assert.ok(p.pos.x > 100, `carried on ${p.pos.x} m`);
+  assert.ok(p.quat.angleTo(q0) > 0.1, 'tumbled');
+});
+
+test('parachute: it opens, comes down from START height, lands and the game restarts', () => {
+  const s = createFlight({ pos: [0, 330, 0], heading: 0 });
+  const c = createChute(s);
+  assert.ok(c.vel.y > 0, 'ejects upwards');
+  let t = 0;
+  for (; t < 40 && !c.landed; t += 1 / 60) stepChute(c, 1 / 60, flat);
+  assert.ok(c.landed, 'landed');
+  assert.ok(t > 6 && t < 25, `came down in ${t.toFixed(1)} s`);
+  assert.equal(c.open, 1);
+  assert.equal(c.pos.y, 0);
+
+  // The whole break-up: pieces out, pilot down, then the restart signal after the pause.
+  const dmg = new Damage(new THREE.Group(), damageAudio, rocketsFor(), { plane: { root: fakeAircraft() } });
+  const plane = createFlight({ pos: [0, 330, 0], heading: 0 });
+  plane.damage = ZAPS_TO_DESTROY;
+  dmg.start('plane', plane);
+  assert.equal(plane.crashed, true, 'the flight model stops');
+  assert.ok(dmg.active);
+  assert.ok(dmg.pieces.plane.every((p) => p.group.visible), 'pieces shown');
+  assert.ok(dmg.rockets.cloud.ps.some((p) => p.kind === 'fire'), 'fireball');
+  let restartAt = -1;
+  for (let k = 1; k <= 40 * 60 && restartAt < 0; k++) if (dmg.update(1 / 60, plane, flat)) restartAt = k / 60;
+  assert.ok(restartAt > 0 && restartAt < WRECK_CAP, `restart at ${restartAt} s`);
+  assert.ok(dmg.chute.landed && restartAt - dmg.chute.landedAt >= LANDED_PAUSE - 0.02, 'after the pilot lands');
+  assert.ok(dmg.pieces.plane.every((p) => p.pos.y < 2), 'wreckage on the ground');
+  dmg.clear();
+  assert.equal(dmg.active, false);
+  assert.ok(dmg.pieces.plane.every((p) => !p.group.visible) && !dmg.chuteModel.root.visible, 'all hidden again');
+});
+
+test('dragon: falls to earth yelping, bumps, lies there, and the game restarts', () => {
+  const s = dragonAt(30);
+  s.pos.y = 330;
+  const f = createFall(s);
+  let t = 0;
+  for (; t < 30 && !f.landed; t += 1 / 60) stepFall(s, f, 1 / 60, flat);
+  assert.ok(f.landed && f.bumped, 'bumped then landed');
+  assert.ok(t > 5 && t < 20, `fell for ${t.toFixed(1)} s`);
+  assert.ok(Math.abs(s.pos.y - 1.5) < 1e-9, `lying on the ground at ${s.pos.y}`);
+  assert.ok(Math.hypot(s.pos.x, s.pos.z) < 60, 'spiralled down, not flown off');
+
+  damageAudio.yelps = 0;
+  const dmg = new Damage(new THREE.Group(), damageAudio, rocketsFor(), {});
+  const d = dragonAt(30);
+  d.pos.y = 330;
+  dmg.start('dragon', d);
+  assert.ok(dmg.falling && d.crashed);
+  let restartAt = -1;
+  for (let k = 1; k <= 40 * 60 && restartAt < 0; k++) if (dmg.update(1 / 60, d, flat)) restartAt = k / 60;
+  assert.ok(restartAt > 0 && restartAt < WRECK_CAP, `restart at ${restartAt} s`);
+  assert.ok(damageAudio.yelps > 5, `${damageAudio.yelps} yelps`);
+});

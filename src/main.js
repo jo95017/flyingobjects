@@ -21,6 +21,7 @@ import { Flames } from './flames.js';
 import { CobraModel, GUNNER_EYE, GUNNER_PITCH, MAIN_ROTOR_HZ } from './cobra.js';
 import { Rockets } from './rockets.js';
 import { Thundercloud, jolt } from './cloud.js';
+import { Damage, zap, applyWounds, wounds, damageBar, FLAIL_HZ } from './damage.js';
 
 const params = new URLSearchParams(location.search);
 const POSE = params.get('pose');
@@ -166,6 +167,11 @@ const minimap = new Minimap(document.getElementById('minimap'), heightfield.size
 const cloud = BADDY === 'on' ? new Thundercloud(scene, audio, quality.cloud) : null;
 if (cloud) combat.targets.push(cloud);
 const flash = document.getElementById('flash');
+// Lightning damage: smoke, worse handling, and the break-up or the dragon's fall.
+const damage = new Damage(scene, audio, rockets, {
+  plane: { root: plane },
+  cobra: { root: cobra.root, whole: [cobra.mainRotor, cobra.tailRotor] },
+});
 const balloonColours = new Map(combat.balloons.map((b) => [b, b.color.getStyle()]));
 
 // ---- state
@@ -182,8 +188,19 @@ function reset() {
   cobra.spin = 1;
   crashTime = 0;
   msg.textContent = '';
+  damage.clear();
+  showVehicle();
 }
 if (POSE) views.set(POSE === 'cockpit' ? 1 : 2);
+
+// A lightning zap has landed: a jolt and a point of damage; the last one wrecks it.
+function zapped() {
+  jolt(flight);
+  if (!zap(flight)) return;
+  damage.start(vehicle, flight);
+  if (vehicle !== 'dragon') bodies[vehicle].visible = false;
+  msg.textContent = vehicle === 'dragon' ? 'Grumbles got you! Down you go…' : 'Grumbles got you! Bailing out…';
+}
 
 // ---- input
 const keys = new Set();
@@ -197,7 +214,7 @@ window.addEventListener('keydown', (e) => {
   const digit = /^Digit([1-9])$/.exec(e.code) || /^Numpad([1-9])$/.exec(e.code);
   if (digit) views.set(Number(digit[1]));
   if (e.code === 'Enter' || e.code === 'NumpadEnter') reset();
-  if (e.code === 'KeyD' && !e.repeat) {
+  if (e.code === 'KeyD' && !e.repeat && !damage.active) {
     vehicle = VEHICLES[(VEHICLES.indexOf(vehicle) + 1) % VEHICLES.length];
     applyVehicle();
     showVehicle();
@@ -212,7 +229,6 @@ window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
 
 reset();
-showVehicle();
 document.getElementById('loading').remove();
 
 // ---- loop
@@ -234,10 +250,14 @@ function frame() {
         - (keys.has('Minus') || keys.has('NumpadSubtract') ? 1 : 0),
     };
     step(flight, input, dt, groundAt);
-    if (cloud?.update(dt, time, flight, groundAt)) jolt(flight);
+    applyWounds(flight, dt, time);
+    if (cloud?.update(dt, time, flight, groundAt)) zapped();
+    damage.trail(flight, dt);
     combat.fire(flight, dt, keys.has('Space') && vehicle !== 'dragon', vehicle === 'cobra' ? cobraGun : undefined);
     rockets.fire(flight, dt, keys.has('KeyF') && vehicle === 'cobra', cobraPods);
-    if (flight.crashed) {
+    if (damage.active) {
+      if (damage.update(dt, flight, groundAt)) reset();
+    } else if (flight.crashed) {
       if (!crashTime) {
         crashTime = time;
         audio.crash(flight.pos);
@@ -256,11 +276,13 @@ function frame() {
   body.quaternion.copy(flight.quat);
   if (vehicle === 'cobra' && !frozen) cobra.update(dt, !flight.crashed);
   if (vehicle === 'dragon') {
-    if (!frozen && !flight.crashed) {
-      // Beat faster with more throttle and hardest in a hover. Each downstroke starts
-      // with the wings at the top (phase pi/2) and gets a whoosh.
-      const strength = Math.max(flight.throttle, flight.hover);
-      const hz = 0.9 + 0.6 * flight.throttle + 0.8 * flight.hover;
+    if (!frozen && (!flight.crashed || damage.falling)) {
+      // Beat faster with more throttle and hardest in a hover, slower when hurt, and
+      // flail when falling. Each downstroke starts with the wings at the top (phase pi/2)
+      // and gets a whoosh.
+      const strength = damage.falling ? 1 : Math.max(flight.throttle, flight.hover);
+      const hz = damage.falling ? FLAIL_HZ
+        : (0.9 + 0.6 * flight.throttle + 0.8 * flight.hover) * wounds(flight.damage).flapRate;
       const before = flapPhase;
       flapPhase = (flapPhase + dt * 2 * Math.PI * hz) % (2 * Math.PI);
       const top = Math.PI / 2;
@@ -281,7 +303,8 @@ function frame() {
   combat.burn(flames, time);
   flames.setScale(camera, renderer.domElement.height);
   audio.setFlame(breathing, mouth);
-  views.update(flight, dt, groundAt);
+  if (damage.active) views.watch(damage.watch, damage.camOffset, groundAt);
+  else views.update(flight, dt, groundAt);
   env.followSun(flight.pos);
   env.cullScatter(camera.position);
   if (dt > 0) {
@@ -308,6 +331,7 @@ function frame() {
     `Alt    ${inst.altFt.toFixed(0).padStart(5)} ft`,
     `${vehicle === 'cobra' ? 'Coll' : 'Thr '}   ${(flight.throttle * 100).toFixed(0).padStart(4)} %`,
     `Popped ${combat.score}   Left ${combat.remaining}`,
+    ...(cloud ? [damageBar(flight.damage)] : []),
     ...(cloud ? [cloud.alive ? `Grumbles  ${cloud.hitsToGo} hits to go${cloud.charging ? '  rumbling!' : ''}`
       : `Grumbles  back in ${Math.ceil(cloud.respawnAt - time)} s`] : []),
     vehicle === 'plane' ? `Flight ${realistic ? 'realistic' : 'arcade'} (R)`
@@ -353,6 +377,8 @@ window.__game = {
   cobra,
   quality: qualityName,
   get views() { return views; },
+  damage,
+  zap() { cloud.strikeAt(flight.pos); zapped(); },   // a zap now, as if Grumbles threw it
   renderer, scene, camera, poseQuat,
   setView(v) { views.set(v); },
 };

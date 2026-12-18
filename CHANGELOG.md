@@ -9,6 +9,16 @@
   him and makes him rain, six hits burst him into a sunny puff, and he re-forms 1.4 km away
   after 45 s. Grey minimap marker, HUD line, synthesised thunder rumble and zap crack.
 - `?baddy=off` leaves him out. Low detail builds him from fewer triangles (under 600).
+- Zaps now do damage (`src/damage.js`), shown on the HUD as `Damage ███░░░ 3/6`. Each one
+  thickens a smoke trail and worsens the handling: a lower throttle ceiling, a roll pull to
+  the left on the aeroplane, a wobble and sideways drift on the Cobra, a sag and a slower
+  wingbeat on the dragon.
+- The sixth zap (`ZAPS_TO_DESTROY`) breaks the aeroplane or the Cobra into pieces cut from
+  its own model, which fly apart with its velocity, tumble and bounce to rest, with a
+  fireball (and a flash on high detail). The pilot comes down under a parachute, watched by
+  a spectator camera, and the game restarts at the start once he lands (30 s at most).
+- The dragon instead spirals down to earth with synthesised yelps, lands with a bump and
+  the game restarts. Any restart clears the damage; crashes do none.
 
 ## 2026-12-13 (Cobra)
 - AH-1W SuperCobra model (`cobra.glb`), semi-realistic, olive drab, smooth AH-1G-style nose.
