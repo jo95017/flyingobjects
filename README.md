@@ -35,7 +35,8 @@ Open <http://127.0.0.1:8765/> in a desktop browser with WebGL 2.
 | D | Cycle the aeroplane, the green dragon and the AH-1W SuperCobra |
 | Enter | Restart |
 
-The engine, guns and balloon pops have synthesised sound, which starts on the
+The engine (a V12 growl, with exhaust pops when you snap the throttle shut at
+speed), guns and balloon pops have synthesised sound, which starts on the
 first key press (browsers block audio before then). Sounds fade with distance
 from the camera. A pop is heard after the bullet's flight time plus the sound's
 travel time to the camera, allowing for the camera moving towards it.
@@ -118,9 +119,10 @@ balloon, climbing over hills on the way, hovers above it, lowers a hook and reel
 over a few seconds. His haul dangles on lines under the gondola: you cannot pop a
 captured balloon, and it does not count in `Left` or show on the minimap. His tag says
 `Gasbag · hp 30 · has 2`, and the minimap shows him as a grey blimp with a red rim (a red
-arrow on the rim when he is out of range). Come within 800 m and every 15 to 20 seconds
-he fires a fat, slow missile from the gondola (at most two in the air) with a thick smoke
-trail, shown on the minimap as a red dot and tagged `missile` on screen. It flies at
+arrow on the rim when he is out of range). Come within 800 m and, after a 10-second grace, every 30 to 45
+seconds he fires a fat, slow missile from the gondola (at most two in the air) with a thick smoke
+trail, shown on the minimap as a red dot and tagged `missile` on screen; while one
+is in the air the minimap's rim flashes red over a `MISSILE` warning. It flies at
 35 m/s and turns only slowly, so fly away or turn hard and it misses; it fizzles out
 after 24 seconds. A hit does two points of damage, like two zaps, and counts towards
 THEM if it finishes you off. Guns, dragon fire and rockets shoot a missile down with

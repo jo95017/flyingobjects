@@ -2,10 +2,11 @@
 // pointing towards balloons out of range. Each thundercloud shows as a grey cloud (or a
 // grey arrow), and a zap fills the map with static for a few seconds. The airship shows as
 // a grey blimp with a red rim, turned to its heading (or a red arrow), and its missiles
-// as small red dots.
+// as small red dots; while one is in the air the rim flashes red over a MISSILE warning.
 
 const RANGE = 2500;          // metres from centre to rim
 const MAP_PX = 512;          // downscaled terrain image
+const WARN_FLASH_MS = 250;   // half-period of the missile warning flash
 
 // Screen offset (px) of a world point relative to the aeroplane, heading-up.
 // World: x east, z south. heading: radians clockwise from north.
@@ -220,12 +221,22 @@ export class Minimap {
     ctx.strokeText('N', nx, ny);
     ctx.fillText('N', nx, ny);
 
-    // Rim.
+    // Rim, flashing red with a warning while a missile is in the air.
+    const warn = missiles.length > 0;
+    const flash = warn && Math.floor(performance.now() / WARN_FLASH_MS) % 2 === 0;
     ctx.beginPath();
     ctx.arc(r, r, r - 2, 0, Math.PI * 2);
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(20,20,20,0.8)';
+    ctx.lineWidth = flash ? 5 : 3;
+    ctx.strokeStyle = flash ? '#ff2a2a' : 'rgba(20,20,20,0.8)';
     ctx.stroke();
+    if (warn) {
+      ctx.font = 'bold 13px system-ui, sans-serif';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+      ctx.fillStyle = flash ? '#ff2a2a' : '#fff';
+      ctx.strokeText('MISSILE', r, size - 22);
+      ctx.fillText('MISSILE', r, size - 22);
+    }
 
     this.label.textContent = nearest
       ? `Nearest: ${nearest.name.replace(/\d+$/, '')} ${(nearest.dist / 1000).toFixed(1)} km`

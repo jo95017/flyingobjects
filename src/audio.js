@@ -1,4 +1,4 @@
-// Synthesised sound (Web Audio): piston engine, guns, balloon bangs, crash, for the
+// Synthesised sound (Web Audio): V12 piston engine, guns, balloon bangs, crash, for the
 // dragon wing flaps and the roar of its fire, for the Cobra its rotor, turbines and rockets,
 // the thundercloud's rumble and zap, the dragon's yelps when it falls, and the airship's
 // putter and its raspberry as it deflates.
@@ -18,6 +18,7 @@ export class Audio {
     this.ctx = null;
     this.listener = { x: 0, y: 0, z: 0 };
     this.listenerVel = { x: 0, y: 0, z: 0 };   // m/s, the camera's velocity
+    this.lastThrottle = 0;                      // recent peak, for the exhaust pops
   }
 
   get running() { return Boolean(this.ctx) && this.ctx.state === 'running'; }
@@ -47,8 +48,11 @@ export class Audio {
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
 
-    // Engine: detuned sawtooths plus a sub-octave square, soft-clipped and low-passed,
-    // with the level chopped at the firing rate for the piston "chug".
+    // Engine, a V12 in the manner of a Merlin. Tuned to the crankshaft rate fc: the
+    // firing rate of each bank (3 fc) carries the growl, its half (1.5 fc) the deep
+    // throb, and 6 fc, slightly detuned, the rasp; soft-clipped and low-passed, with a
+    // light uneven beat at 1.5 fc for the exhaust stubs. Pops on a closed throttle
+    // come from setEngine.
     const e = {};
     e.out = ctx.createGain();
     e.out.gain.value = 0;
@@ -56,14 +60,16 @@ export class Audio {
     e.filter.type = 'lowpass';
     e.filter.Q.value = 0.9;
     e.chug = ctx.createGain();
-    e.chug.gain.value = 0.65;
+    e.chug.gain.value = 0.85;
     const shaper = ctx.createWaveShaper();
     const curve = new Float32Array(1024);
     for (let i = 0; i < curve.length; i++) curve[i] = Math.tanh((i / 511.5 - 1) * 2.5);
     shaper.curve = curve;
     const mix = ctx.createGain();
     mix.gain.value = 0.35;
-    e.oscs = [['sawtooth', 1, 0.5], ['sawtooth', 1.012, 0.4], ['square', 0.5, 0.35]].map(([type, ratio, level]) => {
+    e.oscs = [
+      ['sawtooth', 3, 0.5], ['sawtooth', 3.02, 0.35], ['square', 1.5, 0.45], ['sawtooth', 6.05, 0.15],
+    ].map(([type, ratio, level]) => {
       const o = ctx.createOscillator();
       o.type = type;
       const g = ctx.createGain();
@@ -77,7 +83,7 @@ export class Audio {
     rumble.loop = true;
     const rumbleFilter = ctx.createBiquadFilter();
     rumbleFilter.type = 'bandpass';
-    rumbleFilter.frequency.value = 160;
+    rumbleFilter.frequency.value = 110;
     rumbleFilter.Q.value = 0.6;
     e.rumble = ctx.createGain();
     e.rumble.gain.value = 0.3;
@@ -86,7 +92,7 @@ export class Audio {
     e.lfo = ctx.createOscillator();
     e.lfo.type = 'sine';
     const depth = ctx.createGain();
-    depth.gain.value = 0.35;
+    depth.gain.value = 0.15;
     e.lfo.connect(depth).connect(e.chug.gain);
     e.lfo.start();
     mix.connect(shaper).connect(e.filter).connect(e.chug).connect(e.out).connect(this.master);
@@ -111,8 +117,8 @@ export class Audio {
     }
     this.flameOut.connect(this.master);
 
-    // Rotor: low-passed noise pulsed at the blade-pass rate (the "wokka"), plus a faint
-    // two-tone turbine whine.
+    // Rotor: low-passed noise pulsed at the blade-pass rate (the "wokka") with a low thud
+    // on the same pulse for weight, a steady low rumble, and a faint two-tone turbine whine.
     const r = {};
     r.out = ctx.createGain();
     r.out.gain.value = 0;
@@ -121,7 +127,7 @@ export class Audio {
     slapSrc.loop = true;
     const slapFilter = ctx.createBiquadFilter();
     slapFilter.type = 'lowpass';
-    slapFilter.frequency.value = 520;
+    slapFilter.frequency.value = 340;
     slapFilter.Q.value = 0.8;
     const slap = ctx.createGain();
     slap.gain.value = 0.08;                     // floor between blade passes
@@ -135,7 +141,28 @@ export class Audio {
     r.lfo.start();
     slapSrc.connect(slapFilter).connect(slap).connect(r.out);
     slapSrc.start();
-    r.whine = [[1, 0.025], [1.55, 0.015]].map(([ratio, level]) => {
+    const thudOsc = ctx.createOscillator();
+    thudOsc.type = 'sine';
+    thudOsc.frequency.value = 58;
+    const thud = ctx.createGain();
+    thud.gain.value = 0;
+    const thudDepth = ctx.createGain();
+    thudDepth.gain.value = 0.2;
+    pulse.connect(thudDepth).connect(thud.gain);
+    thudOsc.connect(thud).connect(r.out);
+    thudOsc.start();
+    const rumbleSrc = ctx.createBufferSource();
+    rumbleSrc.buffer = this.noise;
+    rumbleSrc.loop = true;
+    rumbleSrc.playbackRate.value = 0.7;
+    const rumbleLow = ctx.createBiquadFilter();
+    rumbleLow.type = 'lowpass';
+    rumbleLow.frequency.value = 140;
+    const rumbleLevel = ctx.createGain();
+    rumbleLevel.gain.value = 0.1;
+    rumbleSrc.connect(rumbleLow).connect(rumbleLevel).connect(r.out);
+    rumbleSrc.start();
+    r.whine = [[1, 0.006], [1.55, 0.004]].map(([ratio, level]) => {
       const o = ctx.createOscillator();
       o.type = 'sine';
       const g = ctx.createGain();
@@ -183,14 +210,26 @@ export class Audio {
     if (!this.running) return;
     const e = this.engine;
     const t = this.ctx.currentTime;
-    const f0 = 26 + 38 * throttle + 0.08 * speed;          // firing frequency, Hz
-    for (const { o, ratio } of e.oscs) o.frequency.setTargetAtTime(f0 * ratio, t, 0.15);
-    e.lfo.frequency.setTargetAtTime(f0 / 2, t, 0.15);
-    e.filter.frequency.setTargetAtTime(260 + 1100 * throttle, t, 0.15);
-    e.rumble.gain.setTargetAtTime(0.15 + 0.4 * throttle, t, 0.2);
-    const { gain } = this.place(pos, 18);
-    const level = running ? (0.16 + 0.34 * throttle) * gain : 0;
+    const rpm = 1100 + 1900 * throttle + 3 * speed;        // a Merlin runs about 1000-3000
+    const fc = rpm / 60;                                   // crankshaft rate, Hz
+    for (const { o, ratio } of e.oscs) o.frequency.setTargetAtTime(fc * ratio, t, 0.15);
+    e.lfo.frequency.setTargetAtTime(1.5 * fc, t, 0.15);
+    e.filter.frequency.setTargetAtTime(300 + 1400 * throttle, t, 0.15);
+    e.rumble.gain.setTargetAtTime(0.25 + 0.45 * throttle, t, 0.2);
+    const { gain, delay } = this.place(pos, 18);
+    const level = running ? (0.22 + 0.4 * throttle) * gain : 0;
     e.out.gain.setTargetAtTime(level, t, running ? 0.1 : 0.05);
+
+    // Throttle snapped shut at speed: the exhaust pops and crackles for a moment.
+    const closed = running && this.lastThrottle - throttle > 0.25 && speed > 40;
+    if (running) this.lastThrottle = closed ? throttle : Math.max(throttle, this.lastThrottle - 0.02);
+    if (closed) {
+      for (let k = 0; k < 7; k++) {
+        const at = t + delay + 0.05 + k * (0.07 + 0.09 * Math.random());
+        this.noiseHit(at, 0.05, 'lowpass', 1800, 250, (0.25 + 0.3 * Math.random()) * gain);
+        this.tone(at, 0.06, 'sine', 90, 40, 0.3 * gain);
+      }
+    }
   }
 
   // Cobra rotor: spin 0..1 of full rotor speed, bladeHz the blade-pass rate at full speed,
@@ -200,9 +239,9 @@ export class Audio {
     const r = this.rotor;
     const t = this.ctx.currentTime;
     r.lfo.frequency.setTargetAtTime(Math.max(0.1, bladeHz * spin), t, 0.1);
-    for (const { o, ratio } of r.whine) o.frequency.setTargetAtTime(2300 * ratio * (0.4 + 0.6 * spin), t, 0.2);
+    for (const { o, ratio } of r.whine) o.frequency.setTargetAtTime(1200 * ratio * (0.4 + 0.6 * spin), t, 0.2);
     const { gain } = this.place(pos, 25);
-    const level = running ? (0.35 + 0.3 * power) * spin * gain : 0;
+    const level = running ? (0.45 + 0.35 * power) * spin * gain : 0;
     r.out.gain.setTargetAtTime(level, t, running ? 0.1 : 0.05);
   }
 
@@ -246,8 +285,9 @@ export class Audio {
     if (!this.running) return;
     const { gain, delay } = this.place(pos, 12);
     const t = this.ctx.currentTime + delay;
-    this.noiseHit(t, 0.07, 'highpass', 2500, 900, 0.5 * gain);   // muzzle crack
-    this.tone(t, 0.09, 'sine', 150, 55, 0.6 * gain);              // thump
+    this.noiseHit(t, 0.05, 'highpass', 2200, 900, 0.35 * gain);  // muzzle crack
+    this.noiseHit(t, 0.11, 'lowpass', 1400, 180, 0.7 * gain);    // blast
+    this.tone(t, 0.13, 'triangle', 110, 38, 0.9 * gain);         // grunt
   }
 
   // A popping balloon: sharp crack, rubbery snap and a low boom.
