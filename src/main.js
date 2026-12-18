@@ -169,6 +169,9 @@ const minimap = new Minimap(document.getElementById('minimap'), heightfield.size
 const clouds = BADDY === 'on' ? Array.from({ length: CLOUDS }, () => new Thundercloud(scene, audio, quality.cloud)) : [];
 combat.targets.push(...clouds);
 const flash = document.getElementById('flash');
+// Running score for the session (never reset): clouds you burst against times they got you.
+const scoreEl = document.getElementById('score');
+let shotDown = 0;
 // Lightning damage: smoke, worse handling, and the break-up or the dragon's fall.
 const damage = new Damage(scene, audio, rockets, {
   plane: { root: plane },
@@ -212,6 +215,7 @@ function grumblesLine() {
 function zapped() {
   jolt(flight);
   if (!zap(flight)) return;
+  shotDown++;
   damage.start(vehicle, flight);
   if (vehicle !== 'dragon') bodies[vehicle].visible = false;
   msg.textContent = vehicle === 'dragon' ? 'Grumbles got you! Down you go…' : 'Grumbles got you! Bailing out…';
@@ -359,6 +363,7 @@ function frame() {
     combat.balloons.map((b) => ({ name: b.name, x: b.root.position.x, z: b.root.position.z, alive: b.alive, color: balloonColours.get(b) })),
     clouds.filter((c) => c.pos).map((c) => ({ x: c.pos.x, z: c.pos.z, alive: c.alive, scrambled: c.scramble > 0 })),
   );
+  if (clouds.length) scoreEl.textContent = `YOU ${clouds.reduce((n, c) => n + c.bursts, 0)}   THEM ${shotDown}`;
   if (clouds.length) flash.style.opacity = (0.8 * Math.max(...clouds.map((c) => c.flash))).toFixed(2);
 
   composer.render(dt);
@@ -383,7 +388,8 @@ window.__game = {
   get flames() { return flames; },
   rockets,
   clouds,
-  get cloud() { return clouds[0] ?? null; },   // the first cloud, for the single-cloud check scripts
+  get cloud() { return clouds[0] ?? null; },
+  get shotDown() { return shotDown; },   // the first cloud, for the single-cloud check scripts
   get audio() { return audio; },
   get realistic() { return realistic; },
   get isDragon() { return vehicle === 'dragon'; },

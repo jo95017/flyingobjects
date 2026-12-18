@@ -145,6 +145,7 @@ export class Thundercloud {
     this.hits = 0;
     this.grow = 1;
     this.respawnAt = 0;
+    this.bursts = 0;                       // times the player has burst it
     this.lastHit = -Infinity;
     this.zap = { charge: -1, cooldown: 0 };
     this.flash = 0;                        // 0..1, white screen flash
@@ -221,6 +222,7 @@ export class Thundercloud {
 
   burst(time) {
     this.alive = false;
+    this.bursts++;
     this.root.visible = false;
     this.respawnAt = time + RESPAWN;
     this.zap.charge = -1;

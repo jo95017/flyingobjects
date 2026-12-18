@@ -21,6 +21,13 @@
       position: fixed; top: 40%; width: 100%; text-align: center; color: #fff; pointer-events: none;
       font: 700 34px system-ui, sans-serif; text-shadow: 0 2px 6px rgba(0,0,0,.6);
     }
+    #score {
+      position: fixed; top: max(12px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+      color: #fff; font: 700 22px/1.2 system-ui, sans-serif; letter-spacing: .06em; white-space: pre;
+      background: rgba(0,0,0,.35); padding: 4px 14px; border-radius: 6px;
+      text-shadow: 0 1px 3px rgba(0,0,0,.7); pointer-events: none;
+    }
+    #score:empty { display: none; }
     #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
     #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #fff; font: 600 18px system-ui; }
     #minimap {
@@ -33,7 +40,7 @@
       right: max(14px, env(safe-area-inset-right)); width: min(200px, 28vw); text-align: center;
       color: #fff; font: 600 13px system-ui, sans-serif; text-shadow: 0 1px 2px rgba(0,0,0,.8); pointer-events: none;
     }
-    .clean #hud, .clean #help, .clean #msg, .clean #minimap, .clean #nearest { display: none; }
+    .clean #hud, .clean #score, .clean #help, .clean #msg, .clean #minimap, .clean #nearest { display: none; }
   </style>
   <script type="importmap">
     { "imports": {
@@ -45,6 +52,7 @@
 <body>
   <div id="loading">Loading…</div>
   <div id="hud"></div>
+  <div id="score"></div>
   <canvas id="minimap"></canvas>
   <div id="flash"></div>
   <div id="msg"></div>

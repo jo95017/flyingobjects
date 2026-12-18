@@ -616,8 +616,12 @@ test('cloud: hits shrink it, rapid hits count once, enough hits pop it', () => {
   for (let k = 2; k < HITS; k++) c.struck(k);
   assert.equal(c.alive, true);
   assert.equal(c.hitsToGo, 1);
+  assert.equal(c.bursts, 0);
   c.struck(HITS);
   assert.equal(c.alive, false);
+  assert.equal(c.bursts, 1, 'counts towards the YOU score');
+  c.struck(HITS + 1);
+  assert.equal(c.bursts, 1, 'hitting the burst cloud scores nothing more');
   assert.equal(c.touches(c.root.position, c.root.position, 50), false, 'nothing left to hit');
 });
 

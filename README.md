@@ -101,7 +101,9 @@ crashing does no damage of its own.
 Guns, dragon fire and rockets all hit him;
 each hit shrinks him a little and makes him rain, and six hits burst him into a sunny
 puff. A new Grumbles forms 1.4 km away 45 seconds later. The HUD shows how many are
-about and how many hits the nearest has left. Add `?clouds=1` (up to 6) to the address
+about and how many hits the nearest has left. The scoreboard at the top of the screen,
+`YOU 3   THEM 1`, counts the clouds you have burst against the times they have brought
+you down, for as long as the page is open. Add `?clouds=1` (up to 6) to the address
 to change how many there are, or `?baddy=off` to fly without them.
 
 Flying into the ground or water crashes the aeroplane. It restarts after a

@@ -22,6 +22,8 @@
 - Three Grumbles instead of one (`?clouds=1` to `6` sets the number), and they chase harder:
   20 m/s instead of 7 (still slower than the aeroplane and a dragon at full tilt) and a zap
   range of 350 m instead of 250. The HUD counts them and gives the nearest one's hits to go.
+- Scoreboard at the top of the screen: `YOU` (clouds you have burst) against `THEM` (times the
+  clouds have destroyed you). It lasts for the session; restarts keep it.
 
 ## 2026-12-13 (Cobra)
 - AH-1W SuperCobra model (`cobra.glb`), semi-realistic, olive drab, smooth AH-1G-style nose.
