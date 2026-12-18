@@ -1,6 +1,6 @@
 {
   "name": "balloon-patrol",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "Minimal browser flight simulator with balloon-animal targets",
   "directories": {
     "doc": "docs",
