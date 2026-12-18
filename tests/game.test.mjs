@@ -684,8 +684,8 @@ test('damage: each zap counts, the sixth destroys, and a restart starts undamage
   }
   assert.equal(zap(s), true, 'the last zap destroys');
   assert.equal(s.damage, ZAPS_TO_DESTROY);
-  assert.equal(damageBar(3), 'Damage ███░░░ 3/6');
-  assert.equal(damageBar(0), 'Damage ░░░░░░ 0/6');
+  assert.equal(damageBar(3), 'Damage ■■■□□□ 3/6');
+  assert.equal(damageBar(0), 'Damage □□□□□□ 0/6');
   // A crash is not damage, and the restart (a new flight state) clears it.
   const crashed = run(createFlight({ pos: [0, 2, 0], heading: 0, pitch: -30 }), { pitch: 0, roll: 0 }, 1);
   assert.equal(crashed.crashed, true);
@@ -772,6 +772,20 @@ test('break-up: pieces fly, tumble and come to rest on the ground', () => {
   assert.ok(p.pos.y >= 0 && p.pos.y < 1, `on the ground at ${p.pos.y}`);
   assert.ok(p.pos.x > 100, `carried on ${p.pos.x} m`);
   assert.ok(p.quat.angleTo(q0) > 0.1, 'tumbled');
+});
+
+test('break-up: a piece at rest on a slope lies along it', () => {
+  const slope = (x) => 0.5 * x;                       // 26.6 degrees, rising east
+  const [p] = buildPieces(fakeAircraft(), PLANE_CUTS);
+  p.pos.set(10, 30, 0);
+  let t = 0;
+  for (; t < 30 && !p.resting; t += 1 / 60) stepPiece(p, 1 / 60, slope);
+  assert.ok(p.resting, 'settled');
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(p.quat);
+  const normal = new THREE.Vector3(-0.5, 1, 0).normalize();
+  assert.ok(up.angleTo(normal) < 0.01, `tilted with the slope, off by ${up.angleTo(normal)} rad`);
+  const lift = (p.pos.y - slope(p.pos.x)) * normal.y;  // distance from the slope, along its normal
+  assert.ok(Math.abs(lift - Math.min(0.3 * p.radius, 0.5)) < 1e-6, `lift ${lift}`);
 });
 
 test('parachute: it opens, comes down from START height, lands and the game restarts', () => {

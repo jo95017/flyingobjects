@@ -107,9 +107,9 @@ export function applyWounds(s, dt, time) {
   }
 }
 
-// HUD line, e.g. "Damage ███░░░ 3/6".
+// HUD line, e.g. "Damage ■■■□□□ 3/6".
 export function damageBar(damage) {
-  return `Damage ${'█'.repeat(damage)}${'░'.repeat(ZAPS_TO_DESTROY - damage)} ${damage}/${ZAPS_TO_DESTROY}`;
+  return `Damage ${'■'.repeat(damage)}${'□'.repeat(ZAPS_TO_DESTROY - damage)} ${damage}/${ZAPS_TO_DESTROY}`;
 }
 
 // ---- break-up
@@ -228,9 +228,24 @@ export function stepPiece(p, dt, groundAt) {
       p.vel.set(0, 0, 0);
       p.spin.set(0, 0, 0);
       p.resting = true;
+      settleOnSlope(p, groundAt);
     }
   }
   return p;
+}
+
+// A piece coming to rest lies along the ground under it rather than level: it is tilted by
+// the slope across its footprint and lifted along the slope's normal, so on a hillside it
+// neither floats over the downhill side nor sinks into the uphill side.
+// ponytail: one plane per piece; a piece straddling a ridge or gully still clips a little.
+function settleOnSlope(p, groundAt) {
+  const d = Math.max(p.radius, 0.5);
+  const { x, z } = p.pos;
+  const normal = tmpV.set(
+    groundAt(x - d, z) - groundAt(x + d, z), 2 * d, groundAt(x, z - d) - groundAt(x, z + d),
+  ).normalize();
+  p.quat.premultiply(tmpQ.setFromUnitVectors(Y, normal)).normalize();
+  p.pos.y = groundAt(x, z) + Math.min(0.3 * p.radius, 0.5) / normal.y;
 }
 
 // ---- parachute

@@ -87,7 +87,7 @@ a lightning zap. A zap never crashes you: it gives a small jolt and a dip in spe
 flashes the screen white and fills the minimap with static for three seconds. Fly out
 of range during the rumble and he fizzles.
 
-Each zap that lands also does damage, shown on the HUD as `Damage ███░░░ 3/6`. A
+Each zap that lands also does damage, shown on the HUD as `Damage ■■■□□□ 3/6`. A
 damaged vehicle trails smoke, thicker and darker with every zap, and handles worse:
 the throttle tops out lower, the aeroplane keeps rolling to the left unless you hold
 it, the Cobra wobbles and drifts sideways, and the dragon sinks and beats its wings
