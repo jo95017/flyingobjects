@@ -1,6 +1,6 @@
 // Round, heading-up minimap: terrain, balloons in range as dots, and rim arrows
-// pointing towards balloons out of range. The thundercloud shows as a grey cloud (or a
-// grey arrow), and its zap fills the map with static for a few seconds.
+// pointing towards balloons out of range. Each thundercloud shows as a grey cloud (or a
+// grey arrow), and a zap fills the map with static for a few seconds.
 
 const RANGE = 2500;          // metres from centre to rim
 const MAP_PX = 512;          // downscaled terrain image
@@ -53,8 +53,8 @@ export class Minimap {
   }
 
   // plane: { x, z, heading }  balloons: [{ name, x, z, alive, color (css) }]
-  // cloud: { x, z, alive, scrambled } or null
-  draw(plane, balloons, cloud = null) {
+  // clouds: [{ x, z, alive, scrambled }]
+  draw(plane, balloons, clouds = []) {
     const ctx = this.ctx;
     const dpr = window.devicePixelRatio || 1;
     const size = this.canvas.clientWidth;
@@ -121,7 +121,8 @@ export class Minimap {
         rimArrow(ctx, r, p, b.color);
       }
     }
-    if (cloud?.alive) {
+    for (const cloud of clouds) {
+      if (!cloud.alive) continue;
       const dx = cloud.x - plane.x, dz = cloud.z - plane.z;
       const p = toMap(dx, dz, plane.heading, scale);
       if (Math.hypot(dx, dz) <= RANGE) {
@@ -140,7 +141,7 @@ export class Minimap {
         rimArrow(ctx, r, p, '#80858f');
       }
     }
-    if (cloud?.scrambled) {
+    if (clouds.some((c) => c.scrambled)) {
       // Static: a grey wash and random bright and dark streaks.
       ctx.fillStyle = 'rgba(50,50,55,0.7)';
       ctx.fillRect(0, 0, size, size);

@@ -1,7 +1,7 @@
 // Balloon Patrol: entry point, render loop, input and HUD.
 // URL flags: ?pose=chase|cockpit freezes the sim at a dream-loop target pose; ?clean hides the HUD;
 // ?quality=low for small GPUs such as the Raspberry Pi 5; ?vehicle=dragon|cobra starts on that vehicle;
-// ?baddy=off leaves out Grumbles the thundercloud.
+// ?baddy=off leaves out the Grumbles thunderclouds; ?clouds=1..6 sets how many (default 3).
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -32,6 +32,8 @@ const VEHICLE = params.get('vehicle') ?? 'plane';
 if (!VEHICLES.includes(VEHICLE)) throw new Error(`unknown vehicle ${VEHICLE}`);
 const BADDY = params.get('baddy') ?? 'on';
 if (!['on', 'off'].includes(BADDY)) throw new Error(`unknown baddy ${BADDY}: use on or off`);
+const CLOUDS = Number(params.get('clouds') ?? 3);
+if (!Number.isInteger(CLOUDS) || CLOUDS < 1 || CLOUDS > 6) throw new Error(`unknown clouds ${params.get('clouds')}: use 1 to 6`);
 
 const QUALITY = {
   high: {
@@ -164,8 +166,8 @@ const cobraGun = [cobra.muzzle.position.clone()];
 const cobraPods = cobra.pods.map((p) => p.position.clone());
 const views = new Views(camera, world);
 const minimap = new Minimap(document.getElementById('minimap'), heightfield.size);
-const cloud = BADDY === 'on' ? new Thundercloud(scene, audio, quality.cloud) : null;
-if (cloud) combat.targets.push(cloud);
+const clouds = BADDY === 'on' ? Array.from({ length: CLOUDS }, () => new Thundercloud(scene, audio, quality.cloud)) : [];
+combat.targets.push(...clouds);
 const flash = document.getElementById('flash');
 // Lightning damage: smoke, worse handling, and the break-up or the dragon's fall.
 const damage = new Damage(scene, audio, rockets, {
@@ -192,6 +194,19 @@ function reset() {
   showVehicle();
 }
 if (POSE) views.set(POSE === 'cockpit' ? 1 : 2);
+
+// HUD line for the clouds: how many are about, the nearest one's hits to go, and a
+// warning while any of them is charging; when all are popped, when the first comes back.
+function grumblesLine() {
+  const alive = clouds.filter((c) => c.alive && c.pos);
+  if (!alive.length) {
+    const back = Math.min(...clouds.map((c) => c.respawnAt));
+    return `Grumbles  back in ${Math.max(0, Math.ceil(back - time))} s`;
+  }
+  const near = alive.reduce((a, c) => (c.pos.distanceTo(flight.pos) < a.pos.distanceTo(flight.pos) ? c : a));
+  const rumbling = alive.some((c) => c.charging) ? '  rumbling!' : '';
+  return `Grumbles ×${alive.length}  nearest ${near.hitsToGo} hits to go${rumbling}`;
+}
 
 // A lightning zap has landed: a jolt and a point of damage; the last one wrecks it.
 function zapped() {
@@ -251,7 +266,7 @@ function frame() {
     };
     step(flight, input, dt, groundAt);
     applyWounds(flight, dt, time);
-    if (cloud?.update(dt, time, flight, groundAt)) zapped();
+    for (const c of clouds) if (c.update(dt, time, flight, groundAt)) zapped();
     damage.trail(flight, dt);
     combat.fire(flight, dt, keys.has('Space') && vehicle !== 'dragon', vehicle === 'cobra' ? cobraGun : undefined);
     rockets.fire(flight, dt, keys.has('KeyF') && vehicle === 'cobra', cobraPods);
@@ -331,9 +346,7 @@ function frame() {
     `Alt    ${inst.altFt.toFixed(0).padStart(5)} ft`,
     `${vehicle === 'cobra' ? 'Coll' : 'Thr '}   ${(flight.throttle * 100).toFixed(0).padStart(4)} %`,
     `Popped ${combat.score}   Left ${combat.remaining}`,
-    ...(cloud ? [damageBar(flight.damage)] : []),
-    ...(cloud ? [cloud.alive ? `Grumbles  ${cloud.hitsToGo} hits to go${cloud.charging ? '  rumbling!' : ''}`
-      : `Grumbles  back in ${Math.ceil(cloud.respawnAt - time)} s`] : []),
+    ...(clouds.length ? [damageBar(flight.damage), grumblesLine()] : []),
     vehicle === 'plane' ? `Flight ${realistic ? 'realistic' : 'arcade'} (R)`
       : `${vehicle === 'dragon' ? 'Dragon' : 'Cobra'} ${flight.landed ? 'landed' : flight.hover > 0.5 ? 'hovering' : 'flying'} (D)`,
     `FPS    ${stats.fps.toFixed(0).padStart(4)}   ${qualityName} detail`,
@@ -344,9 +357,9 @@ function frame() {
   minimap.draw(
     { x: flight.pos.x, z: flight.pos.z, heading: Math.atan2(fwd.x, -fwd.z) },
     combat.balloons.map((b) => ({ name: b.name, x: b.root.position.x, z: b.root.position.z, alive: b.alive, color: balloonColours.get(b) })),
-    cloud?.pos ? { x: cloud.pos.x, z: cloud.pos.z, alive: cloud.alive, scrambled: cloud.scramble > 0 } : null,
+    clouds.filter((c) => c.pos).map((c) => ({ x: c.pos.x, z: c.pos.z, alive: c.alive, scrambled: c.scramble > 0 })),
   );
-  if (cloud) flash.style.opacity = (0.8 * cloud.flash).toFixed(2);
+  if (clouds.length) flash.style.opacity = (0.8 * Math.max(...clouds.map((c) => c.flash))).toFixed(2);
 
   composer.render(dt);
 
@@ -369,7 +382,8 @@ window.__game = {
   get combat() { return combat; },
   get flames() { return flames; },
   rockets,
-  cloud,
+  clouds,
+  get cloud() { return clouds[0] ?? null; },   // the first cloud, for the single-cloud check scripts
   get audio() { return audio; },
   get realistic() { return realistic; },
   get isDragon() { return vehicle === 'dragon'; },
@@ -378,7 +392,7 @@ window.__game = {
   quality: qualityName,
   get views() { return views; },
   damage,
-  zap() { cloud.strikeAt(flight.pos); zapped(); },   // a zap now, as if Grumbles threw it
+  zap() { clouds[0].strikeAt(flight.pos); zapped(); },   // a zap now, as if Grumbles threw it
   renderer, scene, camera, poseQuat,
   setView(v) { views.set(v); },
 };

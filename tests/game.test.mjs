@@ -534,11 +534,11 @@ function cloudAt(at, player = [0, 300, 0]) {
   return { c, s };
 }
 
-test('cloud: drifts slowly towards the player and stops short', () => {
+test('cloud: chases the player and stops short', () => {
   const pos = new Vector3(1000, 300, 0), player = new Vector3(0, 300, 0);
   for (let t = 0; t < 10; t += 1 / 60) drift(pos, player, 1 / 60);
   assert.ok(Math.abs(pos.x - (1000 - 10 * DRIFT_SPEED)) < 0.5, `moved ${1000 - pos.x} m in 10 s`);
-  assert.ok(DRIFT_SPEED < 25 / 3, 'far slower than the slowest aeroplane');
+  assert.ok(DRIFT_SPEED < DRAGON_MAX_SPEED / 2, 'a dragon at full tilt (and so the aeroplane) can outrun it');
   for (let t = 0; t < 300; t += 1 / 60) drift(pos, player, 1 / 60);
   assert.ok(Math.abs(pos.distanceTo(player) - HOLD) < 1e-6, `holds off at ${pos.distanceTo(player)}`);
 

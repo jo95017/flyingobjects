@@ -1,6 +1,6 @@
 // Grumbles, the sulky thundercloud: the first baddy, a nuisance rather than a killer.
-// A cartoon storm cloud with a grumpy face that drifts slowly after the player, much
-// slower than any vehicle. In range it rumbles, darkens and flickers for WARNING seconds,
+// A cartoon storm cloud with a grumpy face that chases the player: quicker than a hovering
+// Cobra, slower than the aeroplane or a dragon at full tilt, so you can still outrun it. In range it rumbles, darkens and flickers for WARNING seconds,
 // then throws a lightning zap: a gentle jolt (see jolt()), a white flash and a few seconds
 // of static on the minimap. Never a crash. Guns, dragon fire and rockets hit it through
 // Combat.targets; each hit shrinks it and makes it rain, and after HITS hits it bursts
@@ -10,10 +10,10 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { segmentHitsSphere } from './combat.js';
 
-export const DRIFT_SPEED = 7;     // m/s, a quarter of the slowest aeroplane
+export const DRIFT_SPEED = 20;    // m/s, under half the dragon's top speed and a quarter of the aeroplane's
 export const HOLD = 140;          // m, it stops drifting this close
 const ABOVE = 35;                 // m, it lurks this far above the player
-export const ZAP_RANGE = 250;     // m
+export const ZAP_RANGE = 350;     // m
 export const WARNING = 1.6;       // s of rumbling and flickering before the zap
 export const ZAP_COOLDOWN = 7;    // s after a zap before it can charge again
 export const HITS = 6;            // hits to burst it
