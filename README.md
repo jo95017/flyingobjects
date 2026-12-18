@@ -100,8 +100,12 @@ crashing does no damage of its own.
 
 Guns, dragon fire and rockets all hit him;
 each hit shrinks him a little and makes him rain, and six hits burst him into a sunny
-puff. A new Grumbles forms 1.4 km away 45 seconds later. The HUD shows how many are
-about and how many hits the nearest has left. The scoreboard at the top of the screen,
+puff. A new Grumbles forms 1.4 km away 45 seconds later.
+
+Each baddy in view carries a small tag just above it: `Grumbles · 4 hits` (red while he
+rumbles), `Gasbag · hp 30 · has 2` in amber, and a red `missile` on each missile. Tags
+fade out beyond about 1.5 km and vanish when the baddy is behind you; the minimap shows
+where the others are. The scoreboard at the top of the screen,
 `YOU 3   THEM 1`, counts the clouds you have burst and the times you have deflated
 Captain Gasbag against the times the baddies have brought you down, for as long as the
 page is open. Add `?clouds=1` (up to 6) to the address to change how many clouds there
@@ -112,11 +116,11 @@ cartoon eyes, a handlebar moustache and a little pirate flag, and he rustles bal
 He first turns up about 2.5 km away and putters along at 15 m/s to the nearest free
 balloon, climbing over hills on the way, hovers above it, lowers a hook and reels it up
 over a few seconds. His haul dangles on lines under the gondola: you cannot pop a
-captured balloon, and it does not count in `Left` or show on the minimap. The HUD says
-`Gasbag has 2  hp 30`, and the minimap shows him as a grey blimp with a red rim (a red
+captured balloon, and it does not count in `Left` or show on the minimap. His tag says
+`Gasbag · hp 30 · has 2`, and the minimap shows him as a grey blimp with a red rim (a red
 arrow on the rim when he is out of range). Come within 800 m and every 15 to 20 seconds
 he fires a fat, slow missile from the gondola (at most two in the air) with a thick smoke
-trail, shown on the minimap as a red dot and on the HUD as `missile!`. It flies at
+trail, shown on the minimap as a red dot and tagged `missile` on screen. It flies at
 35 m/s and turns only slowly, so fly away or turn hard and it misses; it fizzles out
 after 24 seconds. A hit does two points of damage, like two zaps, and counts towards
 THEM if it finishes you off. Guns, dragon fire and rockets shoot a missile down with
@@ -182,6 +186,7 @@ npm test
 - `src/views.js`: the nine camera views
 - `src/combat.js`: balloons, guns, tracers, hit tests, pop explosions
 - `src/cloud.js`: Grumbles the thundercloud: drift, zap, jolt, hits and respawn
+- `src/labels.js`: status tags drawn over the baddies on screen
 - `src/airship.js`: Captain Gasbag the airship: balloon rustling, hits, deflation and respawn
 - `src/missile.js`: Gasbag's slow homing missiles: trigger, steering, smoke, hits
 - `src/damage.js`: lightning damage: smoke, worse handling, break-up, parachute and the dragon's fall

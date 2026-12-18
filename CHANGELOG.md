@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-18 (Status tags)
+- Baddy status moves off the HUD onto the baddies themselves (`src/labels.js`): a tag above
+  each cloud (`Grumbles · 4 hits`, red while it rumbles), above Captain Gasbag
+  (`Gasbag · hp 30 · has 2`, amber) and on each missile. Tags fade beyond 1.5 km and hide
+  when the baddy is behind the camera or off screen; `?clean` hides them. The HUD keeps
+  the damage bar.
+
 ## 2026-12-18 (Captain Gasbag)
 - Captain Gasbag (`src/airship.js`), the second baddy: a fat red-and-cream striped airship
   built from primitives, with big cartoon eyes, a moustache, a gondola, a spinning

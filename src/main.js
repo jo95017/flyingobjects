@@ -23,6 +23,7 @@ import { CobraModel, GUNNER_EYE, GUNNER_PITCH, MAIN_ROTOR_HZ } from './cobra.js'
 import { Rockets } from './rockets.js';
 import { Thundercloud, jolt } from './cloud.js';
 import { Airship } from './airship.js';
+import { Labels } from './labels.js';
 import { Missiles, MISSILE_DAMAGE } from './missile.js';
 import { Damage, zap, applyWounds, wounds, damageBar, FLAIL_HZ } from './damage.js';
 
@@ -213,25 +214,26 @@ function reset() {
 }
 if (POSE) views.set(POSE === 'cockpit' ? 1 : 2);
 
-// HUD line for the clouds: how many are about, the nearest one's hits to go, and a
-// warning while any of them is charging; when all are popped, when the first comes back.
-function grumblesLine() {
-  const alive = clouds.filter((c) => c.alive && c.pos);
-  if (!alive.length) {
-    const back = Math.min(...clouds.map((c) => c.respawnAt));
-    return `Grumbles  back in ${Math.max(0, Math.ceil(back - time))} s`;
+// Status tags over the baddies in view: each cloud's hits to go (and its rumble), the
+// airship's hit points and haul, and each missile.
+const labels = new Labels(document.getElementById('tags'));
+const tagAt = new THREE.Vector3();
+const AIRSHIP_TAG_LIFT = 18;   // m above the airship's centre: clear of the envelope and its flag
+function tagBaddies() {
+  labels.begin(camera);
+  for (const c of clouds) {
+    if (!c.alive || !c.pos) continue;
+    tagAt.copy(c.root.position).y += c.radius;
+    labels.show(tagAt, `Grumbles · ${c.hitsToGo} ${c.hitsToGo === 1 ? 'hit' : 'hits'}${c.charging ? ' · rumbling!' : ''}`,
+      c.charging ? 'alert' : '');
   }
-  const near = alive.reduce((a, c) => (c.pos.distanceTo(flight.pos) < a.pos.distanceTo(flight.pos) ? c : a));
-  const rumbling = alive.some((c) => c.charging) ? '  rumbling!' : '';
-  return `Grumbles ×${alive.length}  nearest ${near.hitsToGo} hits to go${rumbling}`;
-}
-
-// HUD line for the airship: how many balloons he has, or when he is coming back.
-function gasbagLine() {
-  if (airship.state === 'deflate') return 'Gasbag deflated!';
-  if (!airship.alive) return `Gasbag back in ${Math.max(0, Math.ceil(airship.respawnAt - time))} s`;
-  const incoming = missiles.count ? '  missile!' : '';
-  return `Gasbag has ${airship.cargo.length}  hp ${airship.hp}${incoming}`;
+  if (airship?.pos && (airship.alive || airship.state === 'deflate')) {
+    tagAt.copy(airship.pos).y += AIRSHIP_TAG_LIFT;
+    const haul = airship.cargo.length ? ` · has ${airship.cargo.length}` : '';
+    labels.show(tagAt, airship.alive ? `Gasbag · hp ${airship.hp}${haul}` : 'Gasbag · deflated!', airship.alive ? 'warn' : '');
+  }
+  for (const m of missiles.list) labels.show(tagAt.copy(m.pos).setY(m.pos.y + 3), 'missile', 'alert');
+  labels.end();
 }
 
 // A zap or a missile from baddy `by` has landed: a jolt and `points` of damage; the one
@@ -377,8 +379,7 @@ function frame() {
     `Alt    ${inst.altFt.toFixed(0).padStart(5)} ft`,
     `${vehicle === 'cobra' ? 'Coll' : 'Thr '}   ${(flight.throttle * 100).toFixed(0).padStart(4)} %`,
     `Popped ${combat.score}   Left ${combat.remaining}`,
-    ...(clouds.length ? [damageBar(flight.damage), grumblesLine()] : []),
-    ...(airship ? [gasbagLine()] : []),
+    ...(clouds.length ? [damageBar(flight.damage)] : []),
     vehicle === 'plane' ? `Flight ${realistic ? 'realistic' : 'arcade'} (R)`
       : `${vehicle === 'dragon' ? 'Dragon' : 'Cobra'} ${flight.landed ? 'landed' : flight.hover > 0.5 ? 'hovering' : 'flying'} (D)`,
     `FPS    ${stats.fps.toFixed(0).padStart(4)}   ${qualityName} detail`,
@@ -397,6 +398,7 @@ function frame() {
     const you = clouds.reduce((n, c) => n + c.bursts, 0) + (airship?.deflations ?? 0);
     scoreEl.textContent = `YOU ${you}   THEM ${shotDown}`;
   }
+  tagBaddies();
   if (clouds.length) flash.style.opacity = (0.8 * Math.max(...clouds.map((c) => c.flash))).toFixed(2);
 
   composer.render(dt);

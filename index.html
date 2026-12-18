@@ -28,6 +28,14 @@
       text-shadow: 0 1px 3px rgba(0,0,0,.7); pointer-events: none;
     }
     #score:empty { display: none; }
+    #tags { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+    .tag {
+      position: absolute; left: 0; top: 0; padding: 1px 7px; border-radius: 4px; white-space: nowrap;
+      color: #fff; background: rgba(0,0,0,.4); font: 600 12px/1.4 system-ui, sans-serif;
+      text-shadow: 0 1px 2px rgba(0,0,0,.7); will-change: transform;
+    }
+    .tag[data-tone="warn"] { color: #ffd27a; }
+    .tag[data-tone="alert"] { color: #fff; background: rgba(190,30,30,.75); }
     #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
     #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #fff; font: 600 18px system-ui; }
     #minimap {
@@ -40,7 +48,7 @@
       right: max(14px, env(safe-area-inset-right)); width: min(200px, 28vw); text-align: center;
       color: #fff; font: 600 13px system-ui, sans-serif; text-shadow: 0 1px 2px rgba(0,0,0,.8); pointer-events: none;
     }
-    .clean #hud, .clean #score, .clean #help, .clean #msg, .clean #minimap, .clean #nearest { display: none; }
+    .clean #hud, .clean #score, .clean #tags, .clean #help, .clean #msg, .clean #minimap, .clean #nearest { display: none; }
   </style>
   <script type="importmap">
     { "imports": {
@@ -53,6 +61,7 @@
   <div id="loading">Loading…</div>
   <div id="hud"></div>
   <div id="score"></div>
+  <div id="tags"></div>
   <canvas id="minimap"></canvas>
   <div id="flash"></div>
   <div id="msg"></div>
