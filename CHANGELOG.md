@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-12-18 (Wreck camera, sound and fewer baddies)
+- A break-up or the dragon's fall starts in slow motion (quarter speed, easing back to
+  full over about 2.5 s). The camera holds the chase shot for 1.5 game seconds, then
+  cuts to a spectator 45 m to the side and 25 m below, who moves (a new cut) when what
+  he watches is 120 m away, and cuts once more to a close-up on the ground 18 m away
+  when it is down. The pilot faces the camera and waves (in bursts on the way down);
+  his canopy collapses on the ground behind him. Five cartoon stars circle the landed
+  dragon's head.
+- Restarts after a break-up, the dragon's fall or a crash fade to black and back
+  (0.6 s each way, 0.3 s hold). Enter still restarts at once.
+- Wreck pieces at rest lie along the slope under them instead of level.
+- The HUD damage bar uses filled and hollow squares; the light-shade block drew as a
+  checker pattern.
+- Sound: the aeroplane's engine is a V12 tuned to crank rate (1100-3000 rpm), with
+  exhaust pops when the throttle is snapped shut at speed; the Cobra's rotor gets a low
+  thud on each blade pass and a rumble, with its turbine whine cut to a quarter; the
+  guns get a low blast and a deeper grunt.
+- Captain Gasbag fires every 30-45 s (was 15-20 s), 10 s after he first can (was 5 s).
+  While a missile is in the air the minimap rim flashes red over a `MISSILE` warning.
+- One Grumbles by default (was three); `?clouds=N` still sets 1 to 6.
+
 ## 2026-12-18 (Status tags)
 - Baddy status moves off the HUD onto the baddies themselves (`src/labels.js`): a tag above
   each cloud (`Grumbles · 4 hits`, red while it rumbles), above Captain Gasbag

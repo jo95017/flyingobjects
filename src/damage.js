@@ -4,8 +4,10 @@
 // and sideways drift on the Cobra, a sag and slower wingbeat on the dragon).
 // ZAPS_TO_DESTROY zaps finish it: the aeroplane or the Cobra breaks up into pieces of its
 // own model that fly apart, tumble and bounce to rest, with a fireball, while the pilot
-// drifts down under a parachute. The dragon does not break: it spirals down to earth
-// yelping, lands with a bump and lies there. Either way the game then restarts.
+// drifts down under a parachute, waving. The dragon does not break: it spirals down to
+// earth yelping, lands with a bump and lies there under circling cartoon stars. Either
+// way it starts in slow motion, the camera cuts from the chase shot to a spectator and
+// then to a close-up on the ground, and the game then restarts.
 // Model space: x left, y up, z forward. Three.js world: x east, y up, z south.
 
 import * as THREE from 'three';
@@ -54,8 +56,23 @@ const DRAGON_FLOOR = 1.5;          // m from the model origin to its belly, as i
 export const FLAIL_HZ = 3;         // wingbeats per second while falling
 const YELP_EVERY = 0.7;            // s between yelps, give or take a fifth
 
-export const LANDED_PAUSE = 2;     // s on the ground before the restart
+export const LANDED_PAUSE = 2.5;   // s on the ground before the restart
 export const WRECK_CAP = 30;       // s: restart by then whatever happens
+
+// Watching the wreck. Game seconds, so the slow motion stretches them.
+export const SLOWMO = 0.25;        // game speed at the moment it goes
+export const SLOWMO_HOLD = 0.4;    // s at that speed
+export const SLOWMO_RAMP = 0.6;    // s back up to full speed
+export const CUT_AT = 1.5;         // s on the chase shot before the cut to a spectator
+export const SPECTATOR_DIST = 45;  // m to the side of what he watches
+export const SPECTATOR_BELOW = 25; // m below it, but never under the ground
+export const RECUT = 120;          // m: further than this and he moves (a new cut)
+export const SPECTATOR_NEAR = 18;  // m: once it is down he walks up close, on the ground
+const WAVE_HZ = 1.4;               // the pilot's wave, side to side
+const STARS = 5;
+const STAR_RING = 1.6;             // m, radius of the ring of stars round the dragon's head
+const STAR_LIFT = 1.2;             // m above the head
+const STAR_SPIN = 2.5;             // rad/s round the ring
 
 // How the aeroplane and the Cobra come apart (model-space metres).
 export const PLANE_CUTS = { span: 1.3, nose: 1.8, tail: -2.6, top: 0.35 };
@@ -324,6 +341,45 @@ export function stepFall(s, f, dt, groundAt) {
   return f;
 }
 
+// ---- watching it
+
+// Game speed `age` game seconds into a wreck: SLOWMO, held, then eased back up to 1.
+export function slowMo(age) {
+  if (age < SLOWMO_HOLD) return SLOWMO;
+  const t = Math.min(1, (age - SLOWMO_HOLD) / SLOWMO_RAMP);
+  return SLOWMO + (1 - SLOWMO) * t * t * (3 - 2 * t);
+}
+
+// Where a spectator stands to watch `subject`: `dist` along `away` (horizontal, unit) and
+// `below` lower, but 2 m above the ground at least.
+export function spectatorSpot(subject, away, groundAt, out, dist = SPECTATOR_DIST, below = SPECTATOR_BELOW) {
+  out.copy(subject).addScaledVector(away, dist);
+  out.y = Math.max(groundAt(out.x, out.z) + 2, subject.y - below);
+  return out;
+}
+
+// ---- cartoon stars that circle the landed dragon's head
+
+function buildStars() {
+  const shape = new THREE.Shape();
+  for (let k = 0; k < 10; k++) {
+    const r = k % 2 ? 0.2 : 0.5, a = k * Math.PI / 5;
+    if (k === 0) shape.moveTo(0, r);
+    else shape.lineTo(r * Math.sin(a), r * Math.cos(a));
+  }
+  const geo = new THREE.ShapeGeometry(shape);
+  const mat = new THREE.MeshBasicMaterial({ color: 0xffd83a, side: THREE.DoubleSide });
+  const root = new THREE.Group();
+  const stars = [];
+  for (let k = 0; k < STARS; k++) {
+    const star = new THREE.Mesh(geo, mat);
+    root.add(star);
+    stars.push(star);
+  }
+  root.visible = false;
+  return { root, stars };
+}
+
 // ---- parachute model: a two-tone canopy, its lines and a little pilot, feet at the origin
 
 const CANOPY_HEIGHT = 6;           // m from the feet to the canopy's rim
@@ -354,21 +410,32 @@ function buildChute() {
   canopy.add(new THREE.LineSegments(lineGeo, new THREE.LineBasicMaterial({ color: 0x333333 })));
   root.add(canopy);
 
-  // Pilot: flight suit (body, arms up to the risers, legs) and a white helmet.
+  // Pilot: flight suit (body, legs, left arm up to its riser), a right arm on its own
+  // shoulder pivot so he can wave, and a white helmet. He faces +z.
+  const suitMat = new THREE.MeshStandardMaterial({ color: 0x55613a, roughness: 0.9 });
   const suit = [
     new THREE.CylinderGeometry(0.2, 0.22, 0.75, 8).translate(0, 1.05, 0),
     new THREE.CylinderGeometry(0.07, 0.07, 0.75, 6).translate(0, 0.37, 0).translate(0.11, 0, 0),
     new THREE.CylinderGeometry(0.07, 0.07, 0.75, 6).translate(0, 0.37, 0).translate(-0.11, 0, 0),
-    new THREE.CylinderGeometry(0.05, 0.05, 0.6, 6).translate(0.22, 1.55, 0),
     new THREE.CylinderGeometry(0.05, 0.05, 0.6, 6).translate(-0.22, 1.55, 0),
   ];
   const pilot = new THREE.Group();
-  pilot.add(new THREE.Mesh(mergeGeometries(suit), new THREE.MeshStandardMaterial({ color: 0x55613a, roughness: 0.9 })));
+  pilot.add(new THREE.Mesh(mergeGeometries(suit), suitMat));
   pilot.add(new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8).translate(0, 1.6, 0), new THREE.MeshStandardMaterial({ color: 0xf0f0f0, roughness: 0.4 })));
+  const arm = new THREE.Group();
+  arm.position.set(0.2, 1.3, 0);
+  arm.add(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.6, 6).translate(0, 0.3, 0), suitMat));
+  pilot.add(arm);
   root.add(pilot);
   root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   root.visible = false;
-  return { root, canopy };
+  return { root, canopy, arm };
+}
+
+// The right arm's tilt out from straight up (rad, negative is outwards) `t` seconds into
+// a wave: it swings between about 30 and 80 degrees.
+export function waveAngle(t) {
+  return -(0.95 + 0.45 * Math.sin(2 * Math.PI * WAVE_HZ * t));
 }
 
 // ---- the effects, in the scene
@@ -386,16 +453,25 @@ export class Damage {
     }
     this.chuteModel = buildChute();
     scene.add(this.chuteModel.root);
+    this.starModel = buildStars();
+    scene.add(this.starModel.root);
     this.mode = null;                     // null, 'chute' (break-up) or 'fall' (dragon)
     this.smokeDue = 0;
     this.yelpDue = 0;
     this.age = 0;
     this.watch = new THREE.Vector3();     // what the camera looks at while wrecked
-    this.camOffset = new THREE.Vector3(); // and where it sits, relative to that
+    this.camOffset = new THREE.Vector3(); // where it sits relative to that, before the cut
+    this.away = new THREE.Vector3();      // horizontal unit: the side the spectator stands
+    this.camPos = new THREE.Vector3();    // where the camera is
+    this.cut = false;                     // the spectator has taken over from the chase shot
+    this.closeUp = false;                 // and has walked up close to it on the ground
   }
 
   get active() { return this.mode !== null; }
   get falling() { return this.mode === 'fall'; }
+
+  // Game speed: slow motion as it goes, then back to normal.
+  get timeScale() { return this.mode ? slowMo(this.age) : 1; }
 
   // The last zap has landed on `vehicle` (flight state s): break it up or start the fall.
   // Marks s crashed so the flight model, weapons and engines all stop.
@@ -406,10 +482,14 @@ export class Damage {
     tmpV.normalize();
     const side = new THREE.Vector3().crossVectors(tmpV, Y);
     this.camOffset.copy(side).multiplyScalar(26).addScaledVector(tmpV, -14).addScaledVector(Y, 7);
+    this.away.copy(side).addScaledVector(tmpV, 0.5).normalize();
+    this.cut = false;
+    this.closeUp = false;
     if (vehicle === 'dragon') {
       this.mode = 'fall';
       this.fall = createFall(s);
       this.yelpDue = 0;
+      this.camPos.copy(s.pos).add(this.camOffset);
     } else {
       this.mode = 'chute';
       this.activePieces = this.pieces[vehicle];
@@ -429,6 +509,7 @@ export class Damage {
       this.rockets.fireball(s.pos);
       this.chute = createChute(s);
       this.chuteModel.root.visible = true;
+      this.camPos.copy(this.chute.pos).add(this.camOffset);
       this.poseChute();
     }
     s.crashed = true;
@@ -438,6 +519,7 @@ export class Damage {
   clear() {
     for (const list of Object.values(this.pieces)) for (const p of list) p.group.visible = false;
     this.chuteModel.root.visible = false;
+    this.starModel.root.visible = false;
     this.mode = null;
     this.smokeDue = 0;
   }
@@ -458,9 +540,9 @@ export class Damage {
     }
   }
 
-  // One frame of the wreck. s: the flight state (the dragon's falls with it). Returns true
-  // when it is time to restart.
-  update(dt, s, groundAt) {
+  // One frame of the wreck. s: the flight state (the dragon's falls with it); head: the
+  // dragon's head in the world, for the stars. Returns true when it is time to restart.
+  update(dt, s, groundAt, head = s.pos) {
     if (!this.mode) return false;
     this.age += dt;
     let done;
@@ -470,8 +552,10 @@ export class Damage {
         this.placePiece(p);
       }
       stepChute(this.chute, dt, groundAt);
+      // Above the canopy, so the chute sits below the message; on the ground, above his head.
+      this.watch.copy(this.chute.pos).addScaledVector(Y, this.chute.landed ? 3 : 8);
+      this.placeCamera(groundAt, this.chute.landed);
       this.poseChute();
-      this.watch.copy(this.chute.pos).addScaledVector(Y, 8);   // above the canopy: the chute sits below the message
       done = this.chute.landed && this.chute.age - this.chute.landedAt > LANDED_PAUSE;
     } else {
       stepFall(s, this.fall, dt, groundAt);
@@ -480,10 +564,39 @@ export class Damage {
         this.audio.yelp(s.pos, 0.85 + 0.3 * Math.random());
         this.yelpDue = YELP_EVERY * (0.8 + 0.4 * Math.random());
       }
-      this.watch.copy(s.pos);
+      this.watch.copy(s.pos).addScaledVector(Y, this.fall.landed ? 3 : 0);   // stars below the message
+      this.placeCamera(groundAt, this.fall.landed);
+      if (this.fall.landed) this.poseStars(head, this.fall.age - this.fall.landedAt);
       done = this.fall.landed && this.fall.age - this.fall.landedAt > LANDED_PAUSE;
     }
     return done || this.age > WRECK_CAP;
+  }
+
+  // The chase shot at first; after CUT_AT a cut to a spectator standing to one side and
+  // below, who moves (another cut) once what he watches is RECUT away; once it is down,
+  // a last cut to him on the ground SPECTATOR_NEAR away.
+  placeCamera(groundAt, landed) {
+    if (landed) {
+      if (!this.closeUp) spectatorSpot(this.watch, this.away, groundAt, this.camPos, SPECTATOR_NEAR, Infinity);
+      this.closeUp = this.cut = true;
+    } else if (this.age < CUT_AT) {
+      this.camPos.copy(this.watch).add(this.camOffset);
+    } else if (!this.cut || this.camPos.distanceTo(this.watch) > RECUT) {
+      spectatorSpot(this.watch, this.away, groundAt, this.camPos);
+      this.cut = true;
+    }
+  }
+
+  // Stars wheeling round the dragon's head, each spinning and bobbing, `t` s after it landed.
+  poseStars(head, t) {
+    const { root, stars } = this.starModel;
+    root.visible = true;
+    root.position.copy(head).addScaledVector(Y, STAR_LIFT);
+    stars.forEach((star, k) => {
+      const a = STAR_SPIN * t + k * 2 * Math.PI / STARS;
+      star.position.set(STAR_RING * Math.cos(a), 0.25 * Math.sin(3 * a + 4 * t), STAR_RING * Math.sin(a));
+      star.rotation.set(0, -a, 3 * t + k);
+    });
   }
 
   placePiece(p) {
@@ -491,15 +604,21 @@ export class Damage {
     p.group.quaternion.copy(p.quat);
   }
 
-  // Canopy unfurls, sways while it comes down and slumps over once the pilot lands.
+  // Canopy unfurls, sways while it comes down and collapses on the ground behind the
+  // pilot once he lands. He turns to face the camera and waves, in bursts on the way down (once the
+  // canopy is open) and all the time on the ground.
   poseChute() {
-    const c = this.chute, { root, canopy } = this.chuteModel;
+    const c = this.chute, { root, canopy, arm } = this.chuteModel;
     root.position.copy(c.pos);
+    root.rotation.y = Math.atan2(this.camPos.x - c.pos.x, this.camPos.z - c.pos.z);
     root.rotation.z = c.landed ? 0 : 0.12 * Math.sin(1.3 * c.age);
+    const waving = c.landed || (c.open === 1 && c.age % 3 < 1.5);
+    arm.rotation.z = waving ? waveAngle(c.age) : 0;
     const spread = 0.15 + 0.85 * c.open;
-    canopy.scale.set(spread, 0.4 + 0.6 * c.open, spread);
     const slump = c.landed ? Math.min(1, (c.age - c.landedAt) / 1.2) : 0;
-    canopy.rotation.x = 1.4 * slump;
-    canopy.position.y = CANOPY_HEIGHT * (1 - 0.75 * slump);
+    // Slumped: flattened into a heap of cloth on the ground behind him.
+    canopy.scale.set(spread, (0.4 + 0.6 * c.open) * (1 - 0.85 * slump), spread);
+    canopy.rotation.x = -0.2 * slump;
+    canopy.position.set(0, CANOPY_HEIGHT * (1 - slump) + 0.3 * slump, -1.1 * CANOPY_RADIUS * slump);
   }
 }

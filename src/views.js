@@ -42,12 +42,12 @@ export class Views {
     this.cockpitPitch = pitch ?? this.pilotPitch;
   }
 
-  // While wrecked: a spectator camera at `offset` from `P` (the parachute or the falling
-  // dragon), watching it, never under the ground.
-  watch(P, offset, groundAt) {
+  // While wrecked: a camera at `from`, watching `P` (the parachute or the falling dragon),
+  // never under the ground.
+  watch(from, P, groundAt) {
     const cam = this.camera;
     cam.up.copy(WORLD_UP);
-    cam.position.copy(P).add(offset);
+    cam.position.copy(from);
     cam.position.y = Math.max(cam.position.y, groundAt(cam.position.x, cam.position.z) + 2);
     cam.lookAt(P);
     if (cam.fov !== 50 || cam.near !== 0.5) {

@@ -214,6 +214,25 @@ function reset() {
 }
 if (POSE) views.set(POSE === 'cockpit' ? 1 : 2);
 
+// Restart behind a fade to black: out, reset while dark, hold, back in. Real seconds.
+const FADE = 0.6, FADE_HOLD = 0.3;
+const fadeEl = document.getElementById('fade');
+let fade = null;                           // { t, reset } while fading
+function fadeRestart() {
+  if (!fade) fade = { t: 0, reset: false };
+}
+function fadeStep(dt) {
+  if (!fade) return;
+  fade.t += dt;
+  if (!fade.reset && fade.t >= FADE) {
+    reset();
+    fade.reset = true;
+  }
+  const t = fade.t;
+  fadeEl.style.opacity = (t < FADE ? t / FADE : Math.min(1, Math.max(0, 1 - (t - FADE - FADE_HOLD) / FADE))).toFixed(3);
+  if (t > 2 * FADE + FADE_HOLD) fade = null;
+}
+
 // Status tags over the baddies in view: each cloud's hits to go (and its rumble), the
 // airship's hit points and haul, and each missile.
 const labels = new Labels(document.getElementById('tags'));
@@ -284,8 +303,10 @@ let time = 0;
 let dialFrame = 0;
 
 function frame() {
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const realDt = Math.min(clock.getDelta(), 0.05);
+  const dt = realDt * damage.timeScale;    // slow motion as a wreck begins
   time += dt;
+  fadeStep(realDt);
   const frozen = Boolean(POSE);
 
   if (!frozen) {
@@ -304,14 +325,14 @@ function frame() {
     combat.fire(flight, dt, keys.has('Space') && vehicle !== 'dragon', vehicle === 'cobra' ? cobraGun : undefined);
     rockets.fire(flight, dt, keys.has('KeyF') && vehicle === 'cobra', cobraPods);
     if (damage.active) {
-      if (damage.update(dt, flight, groundAt)) reset();
+      if (damage.update(dt, flight, groundAt, mouth)) fadeRestart();
     } else if (flight.crashed) {
       if (!crashTime) {
         crashTime = time;
         audio.crash(flight.pos);
         msg.textContent = 'Crashed! Restarting…';
       } else if (time - crashTime > 2.5) {
-        reset();
+        fadeRestart();
       }
     }
   }
@@ -351,7 +372,7 @@ function frame() {
   combat.burn(flames, time);
   flames.setScale(camera, renderer.domElement.height);
   audio.setFlame(breathing, mouth);
-  if (damage.active) views.watch(damage.watch, damage.camOffset, groundAt);
+  if (damage.active) views.watch(damage.camPos, damage.watch, groundAt);
   else views.update(flight, dt, groundAt);
   env.followSun(flight.pos);
   env.cullScatter(camera.position);

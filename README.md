@@ -92,11 +92,14 @@ Each zap that lands also does damage, shown on the HUD as `Damage ■■■□�
 damaged vehicle trails smoke, thicker and darker with every zap, and handles worse:
 the throttle tops out lower, the aeroplane keeps rolling to the left unless you hold
 it, the Cobra wobbles and drifts sideways, and the dragon sinks and beats its wings
-more slowly. The sixth zap finishes it. The aeroplane or the Cobra breaks up in a
-fireball, its pieces tumbling to the ground, and the pilot drifts down under an
-orange-and-white parachute while the camera watches; the dragon spirals down to
-earth yelping, lands with a bump and lies there. Then the game restarts from the
-start, undamaged. Any restart (Enter, a crash or a break-up) clears the damage, and
+more slowly. The sixth zap finishes it, in slow motion for the first
+moment. The aeroplane or the Cobra breaks up in a fireball, its pieces tumbling to
+the ground and lying along the slope where they land, and the pilot drifts down under
+an orange-and-white parachute, waving; the dragon spirals down to earth yelping, lands
+with a bump and lies there with cartoon stars circling its head. The camera cuts from
+the chase shot to a spectator watching from the side, and to a close-up on the ground
+once the pilot or dragon is down. Then the screen fades to black and the game restarts
+from the start, undamaged. Any restart (Enter, a crash or a break-up) clears the damage, and
 crashing does no damage of its own.
 
 Guns, dragon fire and rockets all hit him;
@@ -132,8 +135,8 @@ smoke. At zero he deflates with a rude raspberry, shrinking, wobbling and spinni
 sinks, and every balloon he was carrying drifts back home. He comes back from the edge
 of the map a minute later.
 
-Flying into the ground or water crashes the aeroplane. It restarts after a
-couple of seconds. A popped balloon reappears after 25 seconds.
+Flying into the ground or water crashes the aeroplane. It fades out and
+restarts after a couple of seconds. A popped balloon reappears after 25 seconds.
 
 ## Low detail and the Raspberry Pi
 

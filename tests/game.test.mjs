@@ -657,6 +657,7 @@ test('cloud: re-forms far away RESPAWN seconds after it pops', () => {
 import {
   Damage, zap, wounds, applyWounds, damageBar, pieceKey, splitByKey, buildPieces, stepPiece,
   createChute, stepChute, createFall, stepFall, ZAPS_TO_DESTROY, PLANE_CUTS, LANDED_PAUSE, WRECK_CAP,
+  slowMo, SLOWMO, SLOWMO_HOLD, SLOWMO_RAMP, spectatorSpot, SPECTATOR_DIST, SPECTATOR_BELOW, CUT_AT, RECUT, SPECTATOR_NEAR, waveAngle,
 } from '../src/damage.js';
 
 const damageAudio = { yelp() { this.yelps = (this.yelps ?? 0) + 1; }, explosion() {} };
@@ -839,6 +840,78 @@ test('dragon: falls to earth yelping, bumps, lies there, and the game restarts',
   for (let k = 1; k <= 40 * 60 && restartAt < 0; k++) if (dmg.update(1 / 60, d, flat)) restartAt = k / 60;
   assert.ok(restartAt > 0 && restartAt < WRECK_CAP, `restart at ${restartAt} s`);
   assert.ok(damageAudio.yelps > 5, `${damageAudio.yelps} yelps`);
+  assert.ok(dmg.starModel.root.visible, 'stars over the landed dragon');
+  const head = new THREE.Vector3(3, 1, 4);
+  dmg.update(1 / 60, d, flat, head);
+  assert.ok(dmg.starModel.stars.every((st) => {
+    const r = Math.hypot(st.position.x, st.position.z);
+    return Math.abs(r - 1.6) < 1e-6;
+  }), 'stars on their ring');
+  assert.ok(dmg.starModel.root.position.distanceTo(head) < 1.5, 'round the head');
+  dmg.clear();
+  assert.equal(dmg.starModel.root.visible, false, 'stars hidden on restart');
+});
+
+test('wreck: slow motion, then back to full speed', () => {
+  assert.equal(slowMo(0), SLOWMO);
+  assert.equal(slowMo(SLOWMO_HOLD - 0.01), SLOWMO);
+  const mid = slowMo(SLOWMO_HOLD + SLOWMO_RAMP / 2);
+  assert.ok(mid > SLOWMO && mid < 1, `easing up, ${mid}`);
+  assert.equal(slowMo(SLOWMO_HOLD + SLOWMO_RAMP), 1);
+  assert.equal(slowMo(10), 1);
+  const dmg = new Damage(new THREE.Group(), damageAudio, rocketsFor(), {});
+  assert.equal(dmg.timeScale, 1, 'full speed when nothing is wrecked');
+  const d = dragonAt(30);
+  dmg.start('dragon', d);
+  assert.equal(dmg.timeScale, SLOWMO, 'slow as it goes');
+});
+
+test('wreck: chase shot, then a cut to a spectator beside and below, who moves to keep up', () => {
+  const away = new THREE.Vector3(1, 0, 0);
+  const spot = spectatorSpot(new THREE.Vector3(0, 200, 0), away, flat, new THREE.Vector3());
+  assert.deepEqual(spot.toArray(), [SPECTATOR_DIST, 200 - SPECTATOR_BELOW, 0]);
+  spectatorSpot(new THREE.Vector3(0, 10, 0), away, flat, spot);
+  assert.equal(spot.y, 2, 'never under the ground');
+
+  const dmg = new Damage(new THREE.Group(), damageAudio, rocketsFor(), { plane: { root: fakeAircraft() } });
+  const plane = createFlight({ pos: [0, 600, 0], heading: 0 });
+  dmg.start('plane', plane);
+  const step = () => dmg.update(1 / 60, plane, flat);
+  step();
+  assert.ok(dmg.camPos.distanceTo(dmg.watch.clone().add(dmg.camOffset)) < 1e-9, 'chase shot first');
+  while (dmg.age < CUT_AT + 0.02) step();
+  assert.ok(dmg.cut, 'cut to the spectator');
+  const first = dmg.camPos.clone();
+  step();
+  assert.ok(dmg.camPos.equals(first), 'the spectator stands still');
+  let moved = false;
+  while (!dmg.chute.landed) {
+    step();
+    if (!dmg.camPos.equals(first)) moved = true;
+    assert.ok(dmg.camPos.distanceTo(dmg.watch) <= RECUT, 'keeps up');
+  }
+  assert.ok(moved, 'moved (a new cut) as the pilot came down 600 m');
+  const feet = dmg.chute.pos;
+  assert.ok(Math.abs(Math.hypot(dmg.camPos.x - feet.x, dmg.camPos.z - feet.z) - SPECTATOR_NEAR) < 1e-6, 'close up once down');
+  assert.equal(dmg.camPos.y, 2, 'standing on the ground');
+});
+
+test('wreck: the pilot faces the camera and waves', () => {
+  for (const t of [0, 0.2, 0.4, 0.6]) {
+    const a = waveAngle(t);
+    assert.ok(a < -0.4 && a > -1.5, `arm out at ${a} rad`);
+  }
+  assert.ok(Math.abs(waveAngle(0.1) - waveAngle(0.4)) > 0.3, 'it swings');
+  const dmg = new Damage(new THREE.Group(), damageAudio, rocketsFor(), { plane: { root: fakeAircraft() } });
+  const plane = createFlight({ pos: [0, 100, 0], heading: 0 });
+  dmg.start('plane', plane);
+  while (!dmg.chute.landed) dmg.update(1 / 60, plane, flat);
+  dmg.update(0.3, plane, flat);
+  const { root, arm } = dmg.chuteModel;
+  const facing = new THREE.Vector3(0, 0, 1).applyEuler(new THREE.Euler(0, root.rotation.y, 0));
+  const toCam = dmg.camPos.clone().sub(root.position).setY(0).normalize();
+  assert.ok(facing.angleTo(toCam) < 1e-6, 'faces the camera');
+  assert.ok(arm.rotation.z < -0.4, 'waving on the ground');
 });
 
 import {

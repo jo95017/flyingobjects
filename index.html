@@ -37,6 +37,7 @@
     .tag[data-tone="warn"] { color: #ffd27a; }
     .tag[data-tone="alert"] { color: #fff; background: rgba(190,30,30,.75); }
     #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+    #fade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; }
     #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #fff; font: 600 18px system-ui; }
     #minimap {
       position: fixed; top: max(12px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right));
@@ -64,6 +65,7 @@
   <div id="tags"></div>
   <canvas id="minimap"></canvas>
   <div id="flash"></div>
+  <div id="fade"></div>
   <div id="msg"></div>
   <div id="help">Arrows: stick · = / −: throttle · Space: guns · 1 cockpit · 2 chase · 3 left · 4 front · 5 right · 6 above · 7 below · 8 fly-by · 9 orbit · R: realistic flight on/off · D: aeroplane → dragon (Space breathes fire) → Cobra (F fires rockets) · Enter: restart</div>
   <script type="module" src="./src/main.js"></script>
