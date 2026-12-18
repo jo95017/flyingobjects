@@ -102,6 +102,7 @@ export function createFlight({ pos, heading, pitch = 0, bank = 0, speed = 85 }) 
     hover: 0,                               // dragon and helicopter: 0 = flying, 1 = hovering
     heli: false,
     landed: false,                          // helicopter: resting on its skids
+    damage: 0,                              // lightning zaps taken (see damage.js); a restart clears it
   };
 }
 

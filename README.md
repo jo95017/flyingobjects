@@ -84,7 +84,20 @@ on the minimap as a grey cloud, or a grey arrow on the rim when he is far away. 
 within 250 m and he rumbles, darkens and flickers for a second and a half, then throws
 a lightning zap. A zap never crashes you: it gives a small jolt and a dip in speed,
 flashes the screen white and fills the minimap with static for three seconds. Fly out
-of range during the rumble and he fizzles. Guns, dragon fire and rockets all hit him;
+of range during the rumble and he fizzles.
+
+Each zap that lands also does damage, shown on the HUD as `Damage ███░░░ 3/6`. A
+damaged vehicle trails smoke, thicker and darker with every zap, and handles worse:
+the throttle tops out lower, the aeroplane keeps rolling to the left unless you hold
+it, the Cobra wobbles and drifts sideways, and the dragon sinks and beats its wings
+more slowly. The sixth zap finishes it. The aeroplane or the Cobra breaks up in a
+fireball, its pieces tumbling to the ground, and the pilot drifts down under an
+orange-and-white parachute while the camera watches; the dragon spirals down to
+earth yelping, lands with a bump and lies there. Then the game restarts from the
+start, undamaged. Any restart (Enter, a crash or a break-up) clears the damage, and
+crashing does no damage of its own.
+
+Guns, dragon fire and rockets all hit him;
 each hit shrinks him a little and makes him rain, and six hits burst him into a sunny
 puff. A new Grumbles forms 1.4 km away 45 seconds later. The HUD shows how many hits
 he has left. Add `?baddy=off` to the address to fly without him.
@@ -143,6 +156,7 @@ npm test
 - `src/views.js`: the nine camera views
 - `src/combat.js`: balloons, guns, tracers, hit tests, pop explosions
 - `src/cloud.js`: Grumbles the thundercloud: drift, zap, jolt, hits and respawn
+- `src/damage.js`: lightning damage: smoke, worse handling, break-up, parachute and the dragon's fall
 - `src/audio.js`: synthesised engine, gun, pop and crash sounds
 - `src/minimap.js`: heading-up round minimap with target arrows
 - `src/merge.js`: merges same-material meshes at load to cut draw calls

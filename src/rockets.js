@@ -70,10 +70,11 @@ class Cloud {
     scene.add(this.points);
   }
 
-  // p: { pos, vel, life, size0, size1, kind, drag = 1, rise = 0, shade = 0.7, fadeIn = 0.12 s }
+  // p: { pos, vel, life, size0, size1, kind, drag = 1, rise = 0, shade = 0.7, fadeIn = 0.12 s,
+  //      opacity = 0.6 (smoke's peak) }
   add(p) {
     if (this.ps.length >= this.max) this.ps.shift();       // oldest goes first
-    this.ps.push({ drag: 1, rise: 0, shade: 0.7, fadeIn: 0.12, ...p, age: 0 });
+    this.ps.push({ drag: 1, rise: 0, shade: 0.7, fadeIn: 0.12, opacity: 0.6, ...p, age: 0 });
   }
 
   update(dt) {
@@ -102,7 +103,7 @@ class Cloud {
         a = Math.min(1, 1.6 * Math.sqrt(heat));
         tmpC.multiplyScalar(a * (1 + 0.8 * heat));
       } else {
-        a = 0.6 * Math.min(1, p.age / p.fadeIn) * (1 - t) ** 1.5;
+        a = p.opacity * Math.min(1, p.age / p.fadeIn) * (1 - t) ** 1.5;
         tmpC.setRGB(p.shade, p.shade, p.shade).multiplyScalar(a);
       }
       this.colours.set([tmpC.r, tmpC.g, tmpC.b, a], i * 4);
@@ -219,11 +220,16 @@ export class Rockets {
     }
   }
 
-  // Fireball, smoke, flash and boom at the rocket's position; pops balloons in range.
+  // The rocket bursts: fireball and boom at its position, popping balloons in range.
   burst(r, index, time) {
-    const at = r.pos;
     this.scene.remove(r.mesh);
     this.rockets.splice(index, 1);
+    this.fireball(r.pos);
+    this.combat.blast(r.pos, BLAST_RADIUS, time);
+  }
+
+  // Fireball, smoke, flash (high detail) and boom at `at`. Also used when an aircraft breaks up.
+  fireball(at) {
     // Smoke first so the fire draws over it; it fades in as the fireball dies.
     for (let k = 0; k < 22; k++) {
       this.cloud.add({ pos: at.clone(), vel: new THREE.Vector3().randomDirection().multiplyScalar(4 + 10 * Math.random()),
@@ -244,6 +250,5 @@ export class Rockets {
       this.flashAge = 0;
     }
     this.audio.explosion(at);
-    this.combat.blast(at, BLAST_RADIUS, time);
   }
 }
