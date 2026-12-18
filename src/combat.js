@@ -38,6 +38,9 @@ export class Combat {
     this.bullets = [];
     this.debris = [];
     this.puffs = [];
+    // Other things guns, fire and rockets can hit (the thundercloud):
+    // { touches(p0, p1, radius) -> bool, struck(time) }.
+    this.targets = [];
     const merged = new Set();
     this.balloons = world.balloons.map((b) => {
       const proto = balloonsGltf.getObjectByName(`Balloon_${b.model}`);
@@ -177,24 +180,28 @@ export class Combat {
     }
   }
 
-  // The first live balloon the segment p0->p1 (thickened by `radius`) touches, or null.
+  // The first live balloon, else target, the segment p0->p1 (thickened by `radius`)
+  // touches, or null.
   touches(p0, p1, radius) {
     for (const b of this.balloons) {
       if (!b.alive) continue;
       const sc = b.root.scale.x;
       if (b.hit.some((h) => segmentHitsSphere(p0, p1, h.world, h.r * sc + radius))) return b;
     }
-    return null;
+    return this.targets.find((t) => t.touches(p0, p1, radius)) ?? null;
   }
 
-  // Pops the first live balloon the segment p0->p1 (thickened by `radius`) touches.
+  // Pops the first live balloon (or strikes the target) the segment p0->p1 touches.
   strike(p0, p1, radius, time) {
     const b = this.touches(p0, p1, radius);
-    if (b) this.pop(b, time);
-    return Boolean(b);
+    if (!b) return false;
+    if (this.targets.includes(b)) b.struck(time);
+    else this.pop(b, time);
+    return true;
   }
 
-  // A rocket bursting at `centre`: pops every live balloon within `radius` of it.
+  // A rocket bursting at `centre`: pops every live balloon within `radius` of it, and
+  // strikes any target in reach. Returns the number of balloons popped.
   blast(centre, radius, time) {
     let popped = 0;
     for (const b of this.balloons) {
@@ -205,6 +212,7 @@ export class Combat {
         popped++;
       }
     }
+    for (const t of this.targets) if (t.touches(centre, centre, radius)) t.struck(time);
     return popped;
   }
 

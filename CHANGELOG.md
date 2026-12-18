@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-18 (Baddy)
+- Grumbles, a sulky thundercloud with a grumpy face (`src/cloud.js`), the first baddy. He drifts
+  slowly after the player and, within 250 m, rumbles and flickers for 1.6 s, then throws a
+  lightning zap: a gentle jolt (small attitude shake, 15 % speed dip, never a crash), a white
+  screen flash and three seconds of minimap static. Leaving range during the rumble fizzles it.
+- Guns, dragon fire and rockets hit him through a new `Combat.targets` list; each hit shrinks
+  him and makes him rain, six hits burst him into a sunny puff, and he re-forms 1.4 km away
+  after 45 s. Grey minimap marker, HUD line, synthesised thunder rumble and zap crack.
+- `?baddy=off` leaves him out. Low detail builds him from fewer triangles (under 600).
+
 ## 2026-12-13 (Cobra)
 - AH-1W SuperCobra model (`cobra.glb`), semi-realistic, olive drab, smooth AH-1G-style nose.
 - D now cycles aeroplane → dragon → Cobra; `?vehicle=cobra` starts on it.

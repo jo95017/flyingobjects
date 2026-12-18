@@ -517,3 +517,135 @@ test('rockets: burst on a balloon they touch, and on the ground', () => {
   assert.equal(ground.blasts.length, 1);
   assert.ok(Math.abs(ground.blasts[0].at.y - 100.5) < 1e-6, `burst on the ground: ${ground.blasts[0].at.y}`);
 });
+
+import {
+  Thundercloud, drift, zapStep, jolt, DRIFT_SPEED, HOLD, ZAP_RANGE, WARNING, ZAP_COOLDOWN,
+  HITS, HIT_GAP, RESPAWN, SPAWN_DIST, JOLT_DIP,
+} from '../src/cloud.js';
+
+const cloudAudio = { thunder() {}, zap() {}, pop() {} };
+// A cloud already placed at `at`, with the player at `player` (three.js space).
+function cloudAt(at, player = [0, 300, 0]) {
+  const c = new Thundercloud(new THREE.Group(), cloudAudio, { segments: [6, 4] });
+  const s = createFlight({ pos: player, heading: 0 });
+  c.update(0, 0, s, flat);
+  c.pos.set(...at);
+  c.update(0, 0, s, flat);
+  return { c, s };
+}
+
+test('cloud: drifts slowly towards the player and stops short', () => {
+  const pos = new Vector3(1000, 300, 0), player = new Vector3(0, 300, 0);
+  for (let t = 0; t < 10; t += 1 / 60) drift(pos, player, 1 / 60);
+  assert.ok(Math.abs(pos.x - (1000 - 10 * DRIFT_SPEED)) < 0.5, `moved ${1000 - pos.x} m in 10 s`);
+  assert.ok(DRIFT_SPEED < 25 / 3, 'far slower than the slowest aeroplane');
+  for (let t = 0; t < 300; t += 1 / 60) drift(pos, player, 1 / 60);
+  assert.ok(Math.abs(pos.distanceTo(player) - HOLD) < 1e-6, `holds off at ${pos.distanceTo(player)}`);
+
+  const { c, s } = cloudAt([800, 335, 0]);
+  const before = c.pos.distanceTo(s.pos);
+  for (let t = 0; t < 5; t += 1 / 60) c.update(1 / 60, t, s, flat);
+  assert.ok(before - c.pos.distanceTo(s.pos) > 0.9 * 5 * DRIFT_SPEED, 'the class drifts too');
+});
+
+test('cloud: zaps only within range, and only after the warning', () => {
+  const z = { charge: -1, cooldown: 0 };
+  for (let t = 0; t < 10; t += 1 / 60) assert.equal(zapStep(z, ZAP_RANGE + 1, 1 / 60), null, 'out of range');
+  assert.equal(zapStep(z, ZAP_RANGE - 1, 1 / 60), 'warn');
+  let t = 0, event = null;
+  while (event === null && t < 5) { event = zapStep(z, 200, 1 / 60); t += 1 / 60; }
+  assert.equal(event, 'zap');
+  assert.ok(t >= WARNING - 1e-9 && t < WARNING + 0.05, `zapped after ${t} s`);
+  assert.equal(zapStep(z, 200, 1 / 60), null, 'then cools down');
+  assert.ok(Math.abs(z.cooldown - (ZAP_COOLDOWN - 1 / 60)) < 1e-9);
+
+  // Fly out of range during the warning and it fizzles.
+  const y = { charge: -1, cooldown: 0 };
+  zapStep(y, 100, 1 / 60);
+  for (let k = 0; k < 30; k++) zapStep(y, 100, 1 / 60);
+  for (let k = 0; k < 120; k++) assert.equal(zapStep(y, ZAP_RANGE + 50, 1 / 60), null);
+
+  // The class: a player in range is zapped once, after the warning, and loses speed.
+  const { c, s } = cloudAt([0, 335, -150]);
+  s.pos.set(0, 300, 0);
+  let zappedAt = -1;
+  for (let k = 1; k <= 180 && zappedAt < 0; k++) {
+    s.pos.set(0, 300, 0);                 // hold the player still
+    if (c.update(1 / 60, k / 60, s, flat)) zappedAt = k / 60;
+  }
+  assert.ok(zappedAt >= WARNING && zappedAt < WARNING + 0.1, `zapped at ${zappedAt}`);
+  assert.equal(c.flash, 1);
+  assert.ok(c.scramble > 0, 'minimap scrambled');
+});
+
+test('cloud: a zap jolts but never crashes, on every vehicle', () => {
+  const vehicles = {
+    arcade: () => createFlight({ pos: [0, 300, 0], heading: 0 }),
+    realistic: () => { const s = createFlight({ pos: [0, 300, 0], heading: 0 }); setRealistic(s, true); return s; },
+    dragon: () => { const s = createFlight({ pos: [0, 300, 0], heading: 0 }); setDragon(s, true); return s; },
+    cobra: () => heliAt(30, 300),
+  };
+  for (const [name, make] of Object.entries(vehicles)) {
+    for (const r of [0, 1, 0.5]) {        // the extremes of every kick, and none
+      const s = make();
+      const speed = s.speed;
+      jolt(s, () => r);
+      assert.ok(Math.abs(s.speed - speed * (1 - JOLT_DIP)) < 1e-6, `${name}: speed dip`);
+      run(s, { pitch: 0, roll: 0 }, 8);
+      assert.equal(s.crashed, false, `${name} crashed after a jolt (r=${r})`);
+      assert.ok(s.pos.y > 250, `${name} kept its height: ${s.pos.y}`);
+    }
+  }
+  // A Cobra sitting on its skids stays there.
+  const landed = heliAt(0, HELI_SKID + 0.5);
+  run(landed, { pitch: 0, roll: 0, throttle: -1 }, 3);
+  assert.equal(landed.landed, true);
+  jolt(landed, () => 1);
+  run(landed, { pitch: 0, roll: 0 }, 3);
+  assert.equal(landed.crashed, false);
+});
+
+test('cloud: hits shrink it, rapid hits count once, enough hits pop it', () => {
+  const { c } = cloudAt([0, 300, -200]);
+  const r0 = c.radius;
+  c.struck(1);
+  c.struck(1 + HIT_GAP / 2);
+  assert.equal(c.hits, 1, 'a hit within the gap is ignored');
+  assert.ok(c.radius < r0, `shrinks ${r0} -> ${c.radius}`);
+  assert.ok(c.rain.visible || c.rainLeft > 0, 'rains');
+  for (let k = 2; k < HITS; k++) c.struck(k);
+  assert.equal(c.alive, true);
+  assert.equal(c.hitsToGo, 1);
+  c.struck(HITS);
+  assert.equal(c.alive, false);
+  assert.equal(c.touches(c.root.position, c.root.position, 50), false, 'nothing left to hit');
+});
+
+test('cloud: guns and rocket blasts hit it through Combat targets', () => {
+  const combat = combatWith([]);
+  const { c } = cloudAt([0, 300, -500]);
+  combat.targets.push(c);
+  const centre = c.root.position.clone();
+  assert.equal(combat.strike(new Vector3(0, centre.y, 0), new Vector3(0, centre.y, -1000), 0, 10), true);
+  assert.equal(c.hits, 1);
+  assert.equal(combat.strike(new Vector3(500, 0, 0), new Vector3(600, 0, 0), 0, 11), false, 'a miss');
+  combat.blast(centre.clone().add(new Vector3(c.radius + 5, 0, 0)), BLAST_RADIUS, 12);
+  assert.equal(c.hits, 2, 'blast within reach');
+  combat.blast(centre.clone().add(new Vector3(c.radius + 50, 0, 0)), BLAST_RADIUS, 13);
+  assert.equal(c.hits, 2, 'blast out of reach');
+});
+
+test('cloud: re-forms far away RESPAWN seconds after it pops', () => {
+  const { c, s } = cloudAt([0, 300, -200]);
+  for (let k = 1; k <= HITS; k++) c.struck(k);
+  assert.equal(c.alive, false);
+  const popped = HITS;
+  for (let t = popped; t < popped + RESPAWN - 0.1; t += 1 / 60) c.update(1 / 60, t, s, flat);
+  assert.equal(c.alive, false, 'still gone just before the timer');
+  c.update(1 / 60, popped + RESPAWN, s, flat);
+  assert.equal(c.alive, true);
+  assert.equal(c.hitsToGo, HITS);
+  const d = Math.hypot(c.pos.x - s.pos.x, c.pos.z - s.pos.z);
+  assert.ok(Math.abs(d - SPAWN_DIST) < 1, `formed ${d} m away`);
+  assert.equal(c.charging, false);
+});

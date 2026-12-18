@@ -78,6 +78,17 @@ up) and covers 2.5 km. Balloons in range show as coloured dots; those further
 away show as arrows on the rim pointing towards them. Below it is the nearest
 balloon and its distance.
 
+**Grumbles**, a sulky grey thundercloud with a grumpy face, is the first baddy. He
+drifts slowly after you (about 7 m/s, so any vehicle can leave him behind) and shows
+on the minimap as a grey cloud, or a grey arrow on the rim when he is far away. Come
+within 250 m and he rumbles, darkens and flickers for a second and a half, then throws
+a lightning zap. A zap never crashes you: it gives a small jolt and a dip in speed,
+flashes the screen white and fills the minimap with static for three seconds. Fly out
+of range during the rumble and he fizzles. Guns, dragon fire and rockets all hit him;
+each hit shrinks him a little and makes him rain, and six hits burst him into a sunny
+puff. A new Grumbles forms 1.4 km away 45 seconds later. The HUD shows how many hits
+he has left. Add `?baddy=off` to the address to fly without him.
+
 Flying into the ground or water crashes the aeroplane. It restarts after a
 couple of seconds. A popped balloon reappears after 25 seconds.
 
@@ -101,7 +112,7 @@ It holds the game, its assets, only the Three.js files the game imports, a
 `cd balloon-patrol && ./start.sh`. Nothing needs installing.
 
 Debug URL flags: `?pose=chase` or `?pose=cockpit` freezes the game at a
-reference pose, and `?clean` hides the HUD.
+reference pose, `?clean` hides the HUD and `?baddy=off` leaves out the thundercloud.
 
 ## Rebuilding the assets
 
@@ -131,6 +142,7 @@ npm test
 - `src/flight.js`: arcade and realistic flight models, automatic rudder
 - `src/views.js`: the nine camera views
 - `src/combat.js`: balloons, guns, tracers, hit tests, pop explosions
+- `src/cloud.js`: Grumbles the thundercloud: drift, zap, jolt, hits and respawn
 - `src/audio.js`: synthesised engine, gun, pop and crash sounds
 - `src/minimap.js`: heading-up round minimap with target arrows
 - `src/merge.js`: merges same-material meshes at load to cut draw calls
