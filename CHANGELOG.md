@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-19 (Pi desktop icon)
+- `./install.sh` puts the Balloon Patrol launcher on the desktop (the folder
+  `xdg-user-dir DESKTOP` names, else `~/Desktop`), marked executable, instead of in
+  the application menu, where it did not show up. It deletes the menu entry 0.1.0
+  and 0.1.1 wrote; `./install.sh remove` deletes both.
+
 ## 2026-12-19 (Pi menu entry and icon)
 - The Pi package has an icon (`tools/pi/icon.svg`, rendered to `icon.png`): an
   orange balloon bear and the red fighter over green hills.

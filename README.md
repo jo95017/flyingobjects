@@ -166,9 +166,9 @@ The package holds the game, its assets, only the Three.js files the game imports
 `start.sh` launcher (low detail by default, `./start.sh high` for full),
 `install.sh`, the icon and `README-PI.txt`. On the Pi: `tar -xzf balloon-patrol.tar.gz`, then
 `cd balloon-patrol && ./start.sh`. Nothing needs installing. To start it from
-the desktop's application menu instead, run `./install.sh` once: it adds Balloon
-Patrol under Games with its icon (`./install.sh remove` takes it away; run it
-again after moving the folder).
+an icon on the desktop instead, run `./install.sh` once: it puts a Balloon Patrol
+launcher on the desktop (`./install.sh remove` takes it away; run it again after
+moving the folder).
 
 Debug URL flags: `?pose=chase` or `?pose=cockpit` freezes the game at a
 reference pose (with no airship), `?clean` hides the HUD, `?clouds=N` (1 to 6, default 1) sets
@@ -211,7 +211,7 @@ npm test
 - `src/audio.js`: synthesised engine, gun, pop and crash sounds
 - `src/minimap.js`: heading-up round minimap with target arrows
 - `src/merge.js`: merges same-material meshes at load to cut draw calls
-- `tools/package.mjs`, `tools/pi/`: the Pi package, its launcher, menu installer and icon (`icon.svg` is the source; `rsvg-convert -w 256 -h 256 tools/pi/icon.svg -o tools/pi/icon.png` regenerates the PNG)
+- `tools/package.mjs`, `tools/pi/`: the Pi package, its launcher, desktop-icon installer and icon (`icon.svg` is the source; `rsvg-convert -w 256 -h 256 tools/pi/icon.svg -o tools/pi/icon.png` regenerates the PNG)
 - `src/world.js`: terrain, water, trees, houses, sky, sun and fog
 - `src/dials.js`: instrument faces, shared with the asset baker
 - `tools/`: asset generators (numpy terrain, Blender models and renders)

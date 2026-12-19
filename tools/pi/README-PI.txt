@@ -24,13 +24,15 @@ already included. Nothing needs installing or compiling.
    already open. Press F11 to leave full screen; closing that window stops
    the game.
 
-3. To start it from the menu instead, run this once in the same folder:
+3. To start it from an icon on the desktop instead, run this once in the
+   same folder:
 
        ./install.sh
 
-   Balloon Patrol then appears under Games in the application menu, with
-   its own icon, and starts at low detail. If you move or rename the folder,
-   run ./install.sh again. ./install.sh remove takes the menu entry away.
+   A Balloon Patrol icon then appears on the desktop; double-click it to
+   play at low detail. If the desktop asks what to do with the file, choose
+   Execute. If you move or rename the folder, run ./install.sh again.
+   ./install.sh remove takes the icon away.
 
 4. The HUD shows the frame rate (FPS). 30 or more plays smoothly.
 
