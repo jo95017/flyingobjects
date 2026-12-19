@@ -149,10 +149,20 @@ The HUD shows the frame rate and the detail level.
 To make a package for a Pi (or for email):
 
 ```sh
-npm run package        # dist/balloon-patrol.tar.gz, about 9 MB
+npm run package        # dist/balloon-patrol.tar.gz, about 10 MB
 ```
 
-It holds the game, its assets, only the Three.js files the game imports, a
+Each GitHub release attaches this file, and
+<https://github.com/jo95017/flyingobjects/releases/latest/download/balloon-patrol.tar.gz>
+always downloads the newest one. To install or update on a Pi, in a terminal in
+the home folder:
+
+```sh
+wget -O balloon-patrol.tar.gz https://github.com/jo95017/flyingobjects/releases/latest/download/balloon-patrol.tar.gz
+tar -xzf balloon-patrol.tar.gz && cd balloon-patrol && ./install.sh
+```
+
+The package holds the game, its assets, only the Three.js files the game imports, a
 `start.sh` launcher (low detail by default, `./start.sh high` for full),
 `install.sh`, the icon and `README-PI.txt`. On the Pi: `tar -xzf balloon-patrol.tar.gz`, then
 `cd balloon-patrol && ./start.sh`. Nothing needs installing. To start it from

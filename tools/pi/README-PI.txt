@@ -4,11 +4,16 @@ Balloon Patrol on a Raspberry Pi 5
 Needs Raspberry Pi OS (64-bit) with the desktop. Chromium and Python 3 are
 already included. Nothing needs installing or compiling.
 
-1. Copy balloon-patrol.tar.gz to the Pi (for example to your home folder)
-   and unpack it in a terminal:
+1. Download the newest version and unpack it, in a terminal in your home
+   folder:
 
+       wget -O balloon-patrol.tar.gz https://github.com/jo95017/flyingobjects/releases/latest/download/balloon-patrol.tar.gz
        tar -xzf balloon-patrol.tar.gz
        cd balloon-patrol
+
+   (Or copy balloon-patrol.tar.gz to the Pi some other way and start from
+   the tar line.) To update later, run the same three lines again, then
+   ./install.sh: unpacking over the old folder replaces the game.
 
 2. Start the game:
 
