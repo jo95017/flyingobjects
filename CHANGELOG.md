@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-19 (Pi menu entry and icon)
+- The Pi package has an icon (`tools/pi/icon.svg`, rendered to `icon.png`): an
+  orange balloon bear and the red fighter over green hills.
+- `./install.sh` in the unpacked folder adds Balloon Patrol to the desktop's
+  application menu under Games, launching `start.sh` at low detail;
+  `./install.sh remove` takes it away. Folders whose path holds `"`, `` ` ``,
+  `$`, `\`, `%` or a line break are refused rather than written as a broken entry.
+
 ## 2026-12-18 (Wreck camera, sound and fewer baddies)
 - A break-up or the dragon's fall starts in slow motion (quarter speed, easing back to
   full over about 2.5 s). The camera holds the chase shot for 1.5 game seconds, then

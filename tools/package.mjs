@@ -49,11 +49,12 @@ for (const f of files) {
   mkdirSync(dirname(join(top, f)), { recursive: true });
   copyFileSync(join(root, f), join(top, f));
 }
-for (const f of ['start.sh', 'README-PI.txt']) copyFileSync(join(root, 'tools', 'pi', f), join(top, f));
+const piFiles = ['start.sh', 'install.sh', 'icon.png', 'README-PI.txt'];
+for (const f of piFiles) copyFileSync(join(root, 'tools', 'pi', f), join(top, f));
 copyFileSync(join(root, 'tools', 'serve.py'), join(top, 'serve.py'));
-chmodSync(join(top, 'start.sh'), 0o755);
+for (const f of ['start.sh', 'install.sh']) chmodSync(join(top, f), 0o755);
 
 const out = join(dist, 'balloon-patrol.tar.gz');
 execFileSync('tar', ['-czf', out, '-C', stage, 'balloon-patrol'], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
 rmSync(stage, { recursive: true, force: true });
-console.log(`${files.length + 3} files, ${(statSync(out).size / 1e6).toFixed(1)} MB -> ${relative(root, out)}`);
+console.log(`${files.length + piFiles.length + 1} files, ${(statSync(out).size / 1e6).toFixed(1)} MB -> ${relative(root, out)}`);
